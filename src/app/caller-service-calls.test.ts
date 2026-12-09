@@ -369,3 +369,55 @@ describe("브라우저 쪽 코드는 이 머리글을 싣지 않는다(fetch · 
     expect(source).not.toContain("@/shared/lib/caller-service");
   });
 });
+
+// ---- 알림 설정(명세 ⑦ A2) — 알림 서버의 설정 두 경로도 우리 서비스: 호출자 머리글 하나 · 설정용 비밀값은 그대로 ----
+// 구현 모듈은 사례 안에서 불러온다(구현이 없을 때 이 사례만 빨강이고 위의 사례는 그대로 돈다).
+
+describe("알림 설정 — 클라이언트 · 화면 · 시험 발송의 호출에 X-Caller-Service: admin 하나 · X-Alert-Settings-Secret 그대로", () => {
+  const FAKE_ALERT_SETTINGS_SECRET_VALUE = "fake-alert-settings-secret-marker-s47";
+  let sessionOffset = 0;
+
+  beforeEach(() => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", FAKE_ALERT_SETTINGS_SECRET_VALUE);
+    // 시험 발송의 속도 제한은 세션마다 — 사례마다 다른 세션으로
+    sessionOffset += 1_000;
+    cookieJar.set(SESSION_COOKIE_NAME, issueSessionToken(FAKE_SIGNING_KEY, Date.now() - 60_000 - sessionOffset));
+  });
+
+  function expectSettingsSecretOnEveryCall(calls: RecordedCall[]) {
+    for (const call of calls) expect(call.headers.get("x-alert-settings-secret"), `${call.url.pathname} 의 설정용 비밀값`).toBe(FAKE_ALERT_SETTINGS_SECRET_VALUE);
+  }
+
+  it("클라이언트 — 읽기(GET /settings) · 시험 발송(POST /settings/test-send)", async () => {
+    const { createAlertSettingsClient } = await import("@/features/alert-settings/lib/alert-settings-client");
+    const local = recordingFetch();
+    const client = createAlertSettingsClient({ baseUrl: FAKE_ALERT_URL, settingsSecret: FAKE_ALERT_SETTINGS_SECRET_VALUE, fetch: local.fetch });
+    await client.readSettings();
+    await client.testSend(`admin:${FAKE_ADMIN_ID}`);
+    expect(local.calls.map((call) => `${call.method} ${call.url.origin}${call.url.pathname}`)).toEqual([
+      `GET ${FAKE_ALERT_URL}/settings`, `POST ${FAKE_ALERT_URL}/settings/test-send`,
+    ]);
+    expectAdminOnEveryCall(local.calls, "알림 설정 클라이언트");
+    expectSettingsSecretOnEveryCall(local.calls);
+  });
+
+  for (const [incomingLabel, incoming] of INCOMING_CALLERS) {
+    it(`GET /api/alert-settings · ${incomingLabel}`, async () => {
+      const route = await import("@/app/api/alert-settings/route");
+      await route.GET(apiRequest("/api/alert-settings", incoming));
+      expect(recorder.calls.map((call) => `${call.url.origin}${call.url.pathname}`)).toEqual([`${FAKE_ALERT_URL}/settings`]);
+      expectAdminOnEveryCall(recorder.calls, `GET /api/alert-settings · ${incomingLabel}`);
+      expectSettingsSecretOnEveryCall(recorder.calls);
+    });
+
+    it(`POST /api/alert-settings/test-send · ${incomingLabel}`, async () => {
+      const route = await import("@/app/api/alert-settings/test-send/route");
+      await route.POST(new Request(new URL("/api/alert-settings/test-send", FAKE_ORIGIN), {
+        method: "POST", body: "", headers: { origin: FAKE_ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-real-ip": "198.51.100.77", ...incoming },
+      }));
+      expect(recorder.calls.map((call) => `${call.method} ${call.url.origin}${call.url.pathname}`)).toEqual([`POST ${FAKE_ALERT_URL}/settings/test-send`]);
+      expectAdminOnEveryCall(recorder.calls, `POST /api/alert-settings/test-send · ${incomingLabel}`);
+      expectSettingsSecretOnEveryCall(recorder.calls);
+    });
+  }
+});
