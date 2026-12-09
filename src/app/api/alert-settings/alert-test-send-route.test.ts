@@ -405,3 +405,54 @@ describe("로그 — 한 번에 한 줄(누가 · 결과의 갈래 · 요청 ID)
     expectNoForbiddenText(consoleLines.join("\n"), ALERT_SETTINGS_FORBIDDEN_IN_RESULTS);
   });
 });
+
+// ---- 계약이 비워 둔 둘(구현 task 에서 정함) — ① 계정 표기를 만들 수 없을 때 ② 어드민의 간격과 "비밀값 없음"의 차례 ----
+
+describe("계정 표기를 만들 수 없으면(requestedByFor 가 null) — 다른 쓰기 동작처럼 422 · 알림 서버를 부르지 않는다", () => {
+  it.each([["쌍점(:)이 든 계정", "fake:admin"], ["빈칸이 든 계정", "fake admin"], ["@ 가 든 계정", "fake@admin"]])("%s → 422 HTML · 알림 서버 호출 0 · 로그 account_not_allowed account=(not_allowed)", async (_label, account) => {
+    vi.stubEnv("ADMIN_USER", account);
+    useSession();
+    const html = await expectResultPage(await post(), 422);
+    expect(textOf(html)).toContain("이 계정 이름으로는 시험 알림을 보낼 수 없습니다");
+    expect(html).not.toContain(account);
+    expect(alert.requests).toHaveLength(0);
+    expect(otherCalls).toEqual([]);
+    const lines = testSendLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/:alert-test-send:account_not_allowed account=\(not_allowed\)$/);
+    expect(lines[0]).not.toContain(account);
+  });
+
+  it("계정 표기가 막힌 요청은 간격을 먹지 않는다 — 계정을 고친 뒤 곧바로 보낼 수 있다", async () => {
+    vi.stubEnv("ADMIN_USER", "fake:admin");
+    useSession();
+    expect((await post()).status).toBe(422);
+    vi.stubEnv("ADMIN_USER", FAKE_ADMIN_ID);
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await post()).status).toBe(200);
+    expect(testSendCalls()).toHaveLength(1);
+  });
+});
+
+describe("비밀값 없음이 어드민의 간격보다 먼저 — 부르지도 않을 요청이 간격을 먹지 않는다", () => {
+  it("간격 안에서도 비밀값이 없으면 429 가 아니라 503(설정을 먼저 알린다) · 알림 서버 호출은 첫 번의 하나뿐", async () => {
+    useSession();
+    expect((await post()).status).toBe(200);
+    vi.stubEnv("ALERT_SETTINGS_SECRET", "");
+    vi.setSystemTime(Date.now() + 1_000);
+    const html = await expectResultPage(await post(), 503);
+    expect(textOf(html)).toContain("ALERT_SETTINGS_SECRET");
+    expect(testSendCalls()).toHaveLength(1);
+    expect(testSendLines().at(-1)).toMatch(/:alert-test-send:not_configured\b/);
+  });
+
+  it("비밀값 없음으로 막힌 요청은 간격을 먹지 않는다 — 비밀값을 넣은 뒤 곧바로 보낼 수 있다", async () => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", "");
+    useSession();
+    expect((await post()).status).toBe(503);
+    vi.stubEnv("ALERT_SETTINGS_SECRET", FAKE_ALERT_SETTINGS_SECRET);
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await post()).status).toBe(200);
+    expect(testSendCalls()).toHaveLength(1);
+  });
+});
