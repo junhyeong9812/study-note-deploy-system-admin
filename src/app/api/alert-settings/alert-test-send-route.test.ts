@@ -456,3 +456,79 @@ describe("비밀값 없음이 어드민의 간격보다 먼저 — 부르지도 
     expect(testSendCalls()).toHaveLength(1);
   });
 });
+
+describe("어드민의 간격 — 시계가 뒤로 가도 오래 막지 않는다 · 간격 밖의 세션은 표에서 지운다", () => {
+  it("보냄 → 시계를 5분 뒤로 → 같은 세션이 곧바로 받아진다(받은 시각이 지금보다 뒤면 낡은 값)", async () => {
+    useSession(Date.now() - 10 * 60_000);   // 시계를 되돌려도 세션이 미래 발급이 되지 않게
+    expect((await post()).status).toBe(200);
+    vi.setSystemTime(Date.now() - 5 * 60_000);
+    expect((await post()).status).toBe(200);
+    expect(testSendCalls()).toHaveLength(2);
+  });
+
+  it("createTestSendInterval — 간격이 지난 세션은 다음 판정 때 표에서 지운다(간격 안의 세션은 남는다)", async () => {
+    const { createTestSendInterval } = (await import("@/features/alert-settings/server/alert-test-send")) as typeof import("@/features/alert-settings/server/alert-test-send");
+    const interval = createTestSendInterval(10_000);
+    expect(interval.secondsUntilAllowed("session-a", 0)).toBeNull();
+    expect(interval.secondsUntilAllowed("session-b", 5_000)).toBeNull();
+    expect(interval.trackedSessionCount()).toBe(2);
+    expect(interval.secondsUntilAllowed("session-c", 12_000)).toBeNull();   // a 는 간격 밖 → 지움 · b 는 간격 안
+    expect(interval.trackedSessionCount()).toBe(2);
+    expect(interval.secondsUntilAllowed("session-d", 60_000)).toBeNull();   // b · c 모두 간격 밖
+    expect(interval.trackedSessionCount()).toBe(1);
+  });
+
+  it("createTestSendInterval — 받은 시각이 지금보다 뒤인 줄(시계가 뒤로 감)은 낡은 값으로 지우고 받는다", async () => {
+    const { createTestSendInterval } = (await import("@/features/alert-settings/server/alert-test-send")) as typeof import("@/features/alert-settings/server/alert-test-send");
+    const interval = createTestSendInterval(10_000);
+    expect(interval.secondsUntilAllowed("session-a", 100_000)).toBeNull();
+    expect(interval.secondsUntilAllowed("session-a", 103_000)).toBe(7);
+    expect(interval.secondsUntilAllowed("session-a", 40_000)).toBeNull();
+    expect(interval.secondsUntilAllowed("session-b", 41_000)).toBeNull();
+    expect(interval.trackedSessionCount()).toBe(2);
+  });
+});
+
+describe("알림 서버의 429 — 범위(this_slot · all_slots)를 말하지 않는다", () => {
+  it("scope this_slot 의 429 → '잠시 뒤 다시' · '모든 자리'라는 말이 없다", async () => {
+    alert.override["POST /settings/test-send"] = () => new Response(JSON.stringify({
+      success: false, error: { code: "too_soon", retry_after_seconds: 12 }, data: { rate_limit: { interval_seconds: 30, scope: "this_slot" } },
+    }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "12" } });
+    useSession();
+    const html = await expectResultPage(await post(), 429);
+    expect(textOf(html)).toContain("12초 뒤 다시");
+    expect(textOf(html)).not.toContain("모든 자리");
+  });
+});
+
+describe("요청을 만들 수 없는 설정 — '모름'이 아니라 '설정 없음' · 아무것도 나가지 않는다", () => {
+  it("한글이 든 설정용 비밀값 → 503 설정 없음 · 알림 서버 호출 0 · '결과를 알 수 없음'이 아니다 · 값이 화면 · 로그에 없다", async () => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", "가짜-설정-비밀값-한글");
+    useSession();
+    const html = await expectResultPage(await post(), 503);
+    expect(textOf(html)).toContain("ALERT_SETTINGS_SECRET");
+    expect(textOf(html)).not.toContain("결과를 알 수 없음");
+    expect(html).not.toContain("가짜-설정-비밀값-한글");
+    expect(alert.requests).toHaveLength(0);
+    expect(otherCalls).toEqual([]);
+    expect(testSendLines()).toHaveLength(1);
+    expect(testSendLines()[0]).toMatch(/:alert-test-send:not_configured\b/);
+    expect(consoleLines.join("\n")).not.toContain("가짜-설정-비밀값-한글");
+  });
+
+  it("계정 정보가 든 ALERT_URL → 503 설정 없음 · 호출 0 · 주소 · 계정 정보가 화면 · 로그에 없다", async () => {
+    const withCredentials = new URL(FAKE_ALERT_URL);
+    withCredentials.username = "fake-url-user";
+    withCredentials.password = "fake-url-pass";
+    vi.stubEnv("ALERT_URL", withCredentials.toString());
+    useSession();
+    const html = await expectResultPage(await post(), 503);
+    expect(textOf(html)).not.toContain("결과를 알 수 없음");
+    for (const word of ["fake-url-user", "fake-url-pass"]) {
+      expect(html).not.toContain(word);
+      expect(consoleLines.join("\n")).not.toContain(word);
+    }
+    expect(alert.requests).toHaveLength(0);
+    expect(otherCalls).toEqual([]);
+  });
+});

@@ -7,6 +7,8 @@
  *   결과: sent(채널마다 — 알림 서버가 준 차례 · 가린 사유 그대로) · too_soon(429 — 남은 초) · unauthorized(401) ·
  *   unreachable(연결을 맺지 못함 — 보내지 않았다) · unknown(기한 넘김 · 보낸 뒤 끊김 · cause 없는 실패 · 5xx · 2xx 인데 꼴이 틀림 — 보냈을 수도 있다) ·
  *   unexpected(그 밖의 4xx · 3xx — 상태만). 실패의 결과에 알림 서버의 원문 · 주소 · 비밀값이 없다.
+ * - 두 호출 모두 요청을 만들 수 없으면(비밀값에 머리글로 실을 수 없는 글자 · 기준 주소에 계정 정보) 부르지 않고 설정 없음
+ *   (읽기 not_configured · 시험 발송 kind not_configured — 아무것도 나가지 않았다).
  * 알림 서버는 우리 서비스라 두 호출 모두 `X-Caller-Service: admin` 과 그 요청의 `X-Request-Id` 를 싣는다. `X-Alert-Secret`(ALERT_SECRET)은 싣지 않는다. */
 import type { FetchLike, TimeoutSignalFactory } from "@/features/auth/lib/types";
 import { isConnectFailure } from "@/features/deploy-redeploy/lib/redeploy-accept-client";
@@ -63,6 +65,7 @@ export interface AlertTestSendOutcome {
 export type AlertTestSendResult =
   | { kind: "sent"; results: AlertTestSendOutcome[] }
   | { kind: "too_soon"; retryAfterSeconds: number | null }
+  | { kind: "not_configured" }
   | { kind: "unauthorized" }
   | { kind: "unreachable" }
   | { kind: "unknown"; status?: number }
@@ -82,6 +85,16 @@ export interface AlertSettingsClient {
 
 function defaultTimeoutSignal(milliseconds: number): AbortSignal {
   return AbortSignal.timeout(milliseconds);
+}
+
+/** 이 주소 · 머리글로 요청을 만들 수 있는가 — 머리글 값의 글자 · 주소의 계정 정보는 fetch 가 보내기 전에 거절한다(그 예외를 "보냈을 수도"와 섞지 않게 미리 본다). */
+function canBuildRequest(url: string, headers: Record<string, string>): boolean {
+  try {
+    new Request(url, { headers });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // ---- 꼴 읽기 ----
@@ -155,7 +168,9 @@ export function createAlertSettingsClient(options: AlertSettingsClientOptions): 
   const settingsHeaders = { [ALERT_SETTINGS_SECRET_HEADER]: options.settingsSecret };
   return {
     async readSettings() {
-      const response = await getUpstream(upstreamUrl(options.baseUrl, ALERT_SETTINGS_PATH), {
+      const url = upstreamUrl(options.baseUrl, ALERT_SETTINGS_PATH);
+      if (!canBuildRequest(url, settingsHeaders)) return upstreamFailure("not_configured");
+      const response = await getUpstream(url, {
         fetch: options.fetch, timeoutSignal: options.timeoutSignal, headers: settingsHeaders,
       });
       if (!response.ok) return response;
@@ -164,12 +179,15 @@ export function createAlertSettingsClient(options: AlertSettingsClientOptions): 
       return data === undefined ? upstreamFailure("unparseable") : { ok: true, value: settingsOf(data) };
     },
     async testSend(requestedBy) {
+      const url = upstreamUrl(options.baseUrl, ALERT_TEST_SEND_PATH);
+      if (!canBuildRequest(url, settingsHeaders)) return { kind: "not_configured" };
+      const headers = withRequestId(withCallerService({ Accept: "application/json", "Content-Type": "application/json", ...settingsHeaders }));
       const signal = (options.timeoutSignal ?? defaultTimeoutSignal)(ALERT_TEST_SEND_TIMEOUT_MILLISECONDS);
       let response: Response;
       try {
-        response = await options.fetch(upstreamUrl(options.baseUrl, ALERT_TEST_SEND_PATH), {
+        response = await options.fetch(url, {
           method: "POST",
-          headers: withRequestId(withCallerService({ Accept: "application/json", "Content-Type": "application/json", ...settingsHeaders })),
+          headers,
           body: JSON.stringify({ requested_by: requestedBy }),
           signal,
           redirect: "manual",

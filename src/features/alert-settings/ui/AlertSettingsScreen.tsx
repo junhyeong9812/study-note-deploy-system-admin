@@ -154,7 +154,7 @@ export function AlertSettingsScreen({ screen }: { screen: AlertSettingsScreenDat
         ? <SettingsSections settings={settings.value} />
         : <p className={styles.failure} role="alert">{`알림 설정을 읽지 못했습니다 — ${settings.message}${FAILURE_HINTS[settings.reason] ?? ""}`}</p>}
       <Section sectionKey="test-send" title="시험 발송">
-        <p className={styles.note}>설정된 채널마다 시험 알림을 한 번 보내고 채널마다의 성공 · 실패를 보입니다. 알림 서버는 모든 자리를 통틀어 30초에 한 번만 보냅니다.</p>
+        <p className={styles.note}>설정된 채널마다 시험 알림을 한 번 보내고 채널마다의 성공 · 실패를 보입니다. 알림 서버는 30초에 한 번만 보냅니다.</p>
         <form method="post" action={ALERT_TEST_SEND_ACTION}>
           <button className={styles.submit} type="submit">시험 발송</button>
         </form>

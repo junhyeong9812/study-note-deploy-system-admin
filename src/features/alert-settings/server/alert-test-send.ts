@@ -2,10 +2,10 @@
  * 차례(앞 단계가 거절하면 뒤 단계가 없다 — 배포된 서버에서는 세션이 없으면 middleware 가 이보다 먼저 401):
  *   출처(isAllowedOrigin — 403 JSON origin_rejected) → 세션(requireApiSession — 401 JSON)
  *   → 계정 이름(requested_by = requestedByFor(ADMIN_USER) — null 이면 422 HTML, 다른 쓰기 동작과 같다)
- *   → 설정(ALERT_URL · ALERT_SETTINGS_SECRET — 없으면 503 HTML. ALERT_SECRET 으로 대신하지 않는다)
+ *   → 설정(ALERT_URL · ALERT_SETTINGS_SECRET — 없으면 503 HTML. 머리글로 실을 수 없는 글자 · 계정 정보가 든 주소는 호출 직전에 클라이언트가 같은 503 으로 — 이때는 간격을 먹는다. ALERT_SECRET 으로 대신하지 않는다)
  *   → 어드민 안의 간격(세션마다 10초에 한 번 — 429 HTML "n초 뒤 다시". 부르지도 않을 요청이 간격을 먹지 않게 계정 · 설정 뒤에 센다)
  *   → 알림 서버 POST /settings/test-send 한 번(기한 28초 · 다시 보내지 않는다).
- * 확인 값 · 비밀번호는 묻지 않는다(잘못 눌러도 잃는 것이 없다 — 알림 서버가 모든 자리를 통틀어 30초에 한 번으로 막는다).
+ * 확인 값 · 비밀번호는 묻지 않는다(잘못 눌러도 잃는 것이 없다 — 알림 서버가 30초에 한 번으로 막는다).
  * 응답(HTML · no-store · 스크립트 없음 · 모든 갈래에 "알림 설정으로 돌아가기"): 보냄 200(채널마다 성공 / 실패와 가린 사유 — 무력화) · 너무 잦음 429 ·
  *   설정 없음 503 · 비밀값이 다름 502 · 닿지 않음 502(보내지 않았다) · 모름 504("결과를 알 수 없음 — 채널을 직접 확인") · 그 밖 502.
  * 로그: 한 번에 한 줄 `alert-test-send:<결과> account=<계정>`(보냄은 뒤에 ` delivered=<성공 수>/<채널 수>`, 그 밖은 ` status=<n>`) — 채널의 사유 글 · 비밀값 · 알림 서버의 주소는 싣지 않는다.
@@ -29,24 +29,40 @@ export const ALERT_TEST_SEND_INTERVAL_MILLISECONDS = 10_000;
 const ALERT_SETTINGS_SCREEN_PATH = "/alert-settings";
 
 // 단순화: 간격은 이 프로세스의 메모리에서 센다 — 두 자리(blue · green)가 함께 받으면 자리마다 따로 세고, 다시 뜨면 비어 있다(뒤에 알림 서버의 30초 제한이 있다).
-// 공용 속도 제한(createRateLimiter)은 남은 시간을 알려 주지 않아 "n초 뒤 다시"를 그릴 수 없다 — 세션마다 마지막으로 받은 시각만 둔다.
-// 차례 = 받은 시각 순(받을 때마다 맨 뒤로 옮긴다) → 앞에서부터 간격이 지난 것을 지운다(남는 것은 최근 10초 안에 받은 세션뿐).
-const lastAcceptedBySession = new Map<string, number>();
-
-/** 받으면 null(그 시각을 남긴다), 간격 안이면 남은 초(올림 — 1 이상). */
-function secondsUntilAllowed(sessionKey: string, now: number): number | null {
-  for (const [key, acceptedAt] of lastAcceptedBySession) {
-    if (now - acceptedAt < ALERT_TEST_SEND_INTERVAL_MILLISECONDS) break;
-    lastAcceptedBySession.delete(key);
-  }
-  const acceptedAt = lastAcceptedBySession.get(sessionKey);
-  if (acceptedAt !== undefined && now - acceptedAt < ALERT_TEST_SEND_INTERVAL_MILLISECONDS) {
-    return Math.max(1, Math.ceil((ALERT_TEST_SEND_INTERVAL_MILLISECONDS - (now - acceptedAt)) / 1000));
-  }
-  lastAcceptedBySession.delete(sessionKey);
-  lastAcceptedBySession.set(sessionKey, now);
-  return null;
+// 로그인의 공용 속도 제한(createRateLimiter)은 남은 시간을 알려 주지 않아 "n초 뒤 다시"를 그릴 수 없고, 그 부품은 로그인과 함께 쓰여 바꾸지 않는다 — 세션마다 마지막으로 받은 시각만 둔다.
+export interface TestSendInterval {
+  /** 받으면 null(그 시각을 남긴다), 간격 안이면 남은 초(올림 — 1 이상). */
+  secondsUntilAllowed(sessionKey: string, now: number): number | null;
+  /** 지금 기억하는 세션 수(읽기만 — 공용 속도 제한의 trackedIpCount 와 같은 자리). */
+  trackedSessionCount(): number;
 }
+
+/** 세션마다 간격 하나. 차례 = 받은 시각 순(받을 때마다 맨 뒤로 옮긴다) → 앞에서부터 간격 밖인 것을 지운다(남는 것은 최근 간격 안에 받은 세션뿐).
+ * 받은 시각이 지금보다 뒤면(시계가 뒤로 감) 낡은 값으로 보고 받는다 — 알림 서버의 시험 발송 간격(TestSend.withinInterval)과 같은 판정. */
+export function createTestSendInterval(intervalMilliseconds: number): TestSendInterval {
+  const lastAcceptedBySession = new Map<string, number>();
+  const within = (acceptedAt: number, now: number) => now >= acceptedAt && now - acceptedAt < intervalMilliseconds;
+  return {
+    secondsUntilAllowed(sessionKey, now) {
+      for (const [key, acceptedAt] of lastAcceptedBySession) {
+        if (within(acceptedAt, now)) break;
+        lastAcceptedBySession.delete(key);
+      }
+      const acceptedAt = lastAcceptedBySession.get(sessionKey);
+      if (acceptedAt !== undefined && within(acceptedAt, now)) {
+        return Math.max(1, Math.ceil((intervalMilliseconds - (now - acceptedAt)) / 1000));
+      }
+      lastAcceptedBySession.delete(sessionKey);
+      lastAcceptedBySession.set(sessionKey, now);
+      return null;
+    },
+    trackedSessionCount() {
+      return lastAcceptedBySession.size;
+    },
+  };
+}
+
+const sessionInterval = createTestSendInterval(ALERT_TEST_SEND_INTERVAL_MILLISECONDS);
 
 function logOutcome(account: string, outcome: string, suffix = "", level: "info" | "warning" = "warning") {
   void log(currentRequestId(), `alert-test-send:${outcome} account=${account}${suffix}`, level);
@@ -61,6 +77,11 @@ function resultPage(status: number, title: string, detail: string, extraHtml = "
     + `<p><a href="${ALERT_SETTINGS_SCREEN_PATH}">알림 설정으로 돌아가기</a></p>`
     + "</main></body></html>";
   return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE_HEADERS } });
+}
+
+/** 설정 없음 — 비밀값이 없거나 · 머리글로 실을 수 없는 글자이거나 · ALERT_URL 을 쓸 수 없다. 아무것도 나가지 않았다(값 · 주소는 싣지 않는다). */
+function notConfiguredPage(): Response {
+  return resultPage(503, "알림 서버 설정이 없습니다", "어드민 서버의 알림 서버 설정용 비밀값(ALERT_SETTINGS_SECRET)이 없거나 쓸 수 없는 글자이거나, ALERT_URL 을 쓸 수 없어 보내지 않았습니다.");
 }
 
 function tooSoonPage(retryAfterSeconds: number | null, whose: string): Response {
@@ -87,7 +108,10 @@ function responseForTestSend(result: AlertTestSendResult, account: string): Resp
     }
     case "too_soon":
       logOutcome(account, "too_soon");
-      return tooSoonPage(result.retryAfterSeconds, "알림 서버의 간격 — 모든 자리를 통틀어 30초에 한 번");
+      return tooSoonPage(result.retryAfterSeconds, "알림 서버의 간격 — 30초에 한 번");
+    case "not_configured":
+      logOutcome(account, "not_configured");
+      return notConfiguredPage();
     case "unauthorized":
       logOutcome(account, "unauthorized");
       return resultPage(502, "보내지 못했습니다", "알림 서버가 어드민의 설정 비밀값을 받지 않았습니다. 두 서버의 ALERT_SETTINGS_SECRET 이 같은지 확인하세요.");
@@ -130,10 +154,10 @@ export async function alertTestSendResponse(request: Request): Promise<Response>
     // 4 설정 — 설정용 비밀값만(ALERT_SECRET 으로 대신하지 않는다)
     if (!isHttpBaseUrl(config.alertUrl) || config.alertSettingsSecret.length === 0) {
       logOutcome(account, "not_configured");
-      return resultPage(503, "알림 서버 설정이 없습니다", "어드민 서버에 알림 서버의 설정용 비밀값(ALERT_SETTINGS_SECRET)이 없거나 ALERT_URL 을 쓸 수 없어 보내지 않았습니다.");
+      return notConfiguredPage();
     }
     // 5 어드민 안의 간격 — 세션마다
-    const waitSeconds = secondsUntilAllowed(String(session.issuedAt), Date.now());
+    const waitSeconds = sessionInterval.secondsUntilAllowed(String(session.issuedAt), Date.now());
     if (waitSeconds !== null) {
       logOutcome(account, "rate_limited");
       return tooSoonPage(waitSeconds, `어드민의 간격 — 세션마다 ${ALERT_TEST_SEND_INTERVAL_MILLISECONDS / 1000}초에 한 번`);

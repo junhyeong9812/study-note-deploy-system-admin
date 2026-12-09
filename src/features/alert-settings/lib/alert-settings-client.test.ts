@@ -271,3 +271,19 @@ describe("testSend — POST /settings/test-send", () => {
     expect(pending.value).toEqual({ kind: "sent", results: [] });
   });
 });
+
+describe("요청을 만들 수 없는 설정 — 부르지 않고 설정 없음(보냈을 수도 있다고 하지 않는다)", () => {
+  it.each([
+    ["한글이 든 설정용 비밀값", { baseUrl: FAKE_ALERT_URL, settingsSecret: "가짜-설정-비밀값-한글" }],
+    ["계정 정보가 든 기준 주소", { baseUrl: FAKE_ALERT_URL.replace("://", "://fake-url-user:fake-url-pass@"), settingsSecret: FAKE_ALERT_SETTINGS_SECRET }],
+  ] as [string, { baseUrl: string; settingsSecret: string }][])("%s → readSettings not_configured · testSend kind not_configured · fetch 0 · 값 · 주소 없음", async (_label, settings) => {
+    const server = createFakeAlertSettingsServer();
+    const client = createAlertSettingsClient({ ...settings, fetch: (input, init) => server.fetch(input, init) });
+    const read = await client.readSettings();
+    expectFailure(read, "not_configured");
+    const sent = await client.testSend(REQUESTED_BY);
+    expect(sent).toEqual({ kind: "not_configured" });
+    expect(server.fetch).not.toHaveBeenCalled();
+    for (const word of ["가짜-설정-비밀값-한글", "fake-url-user", "fake-url-pass"]) expect(JSON.stringify([read, sent])).not.toContain(word);
+  });
+});
