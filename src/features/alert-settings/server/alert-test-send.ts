@@ -48,8 +48,8 @@ function secondsUntilAllowed(sessionKey: string, now: number): number | null {
   return null;
 }
 
-function logOutcome(account: string, outcome: string, level: "info" | "warning" = "warning") {
-  void log(currentRequestId(), `alert-test-send:${outcome} account=${account}`, level);
+function logOutcome(account: string, outcome: string, suffix = "", level: "info" | "warning" = "warning") {
+  void log(currentRequestId(), `alert-test-send:${outcome} account=${account}${suffix}`, level);
 }
 
 /** 결과 화면 — 서버에서 그린 최소한의 HTML(스크립트 없음) · 알림 설정 화면으로 돌아가는 링크. 받은 글은 모두 escapeHtml 을 거친다. */
@@ -82,7 +82,7 @@ function responseForTestSend(result: AlertTestSendResult, account: string): Resp
   switch (result.kind) {
     case "sent": {
       const delivered = result.results.filter((outcome) => outcome.delivered).length;
-      logOutcome(account, `sent delivered=${delivered}/${result.results.length}`, "info");
+      logOutcome(account, "sent", ` delivered=${delivered}/${result.results.length}`, "info");
       return resultPage(200, "시험 알림을 보냈습니다 — 채널마다의 결과", `성공 ${delivered} · 실패 ${result.results.length - delivered}`, outcomesHtml(result.results));
     }
     case "too_soon":
@@ -95,12 +95,12 @@ function responseForTestSend(result: AlertTestSendResult, account: string): Resp
       logOutcome(account, "unreachable");
       return resultPage(502, "보내지 못했습니다 — 알림 서버에 닿지 않았습니다", "알림 서버에 연결하지 못했습니다(요청이 나가지 않았습니다).");
     case "unknown":
-      logOutcome(account, `unknown${result.status !== undefined ? ` status=${result.status}` : ""}`);
+      logOutcome(account, "unknown", result.status !== undefined ? ` status=${result.status}` : "");
       return resultPage(504, "결과를 알 수 없음 — 채널을 직접 확인하세요",
         `알림 서버의 답을 받지 못했거나(28초 기한 · 연결이 끊김) 알림 서버가 오류로 답했습니다${result.status !== undefined ? ` (HTTP ${result.status})` : ""}. `
         + "보냈을 수도 있습니다 — 채널에 시험 알림이 왔는지 직접 확인하세요. 같은 요청을 다시 보내지 않았습니다.");
     case "unexpected":
-      logOutcome(account, `unexpected status=${result.status}`);
+      logOutcome(account, "unexpected", ` status=${result.status}`);
       return resultPage(502, "보내지 못했습니다", `알림 서버가 예상하지 못한 응답을 했습니다 (HTTP ${result.status}). 알림 서버의 판과 어드민의 판이 맞는지 확인하세요.`);
   }
 }
