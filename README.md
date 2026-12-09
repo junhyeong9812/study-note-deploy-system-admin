@@ -2,7 +2,7 @@
 
 운영자 한 명이 배포 이력 · 로그 · 서비스 상태 · 로그인 시도 기록을 읽기 전용으로 보는 어드민 화면(Next.js 15 App Router).
 어드민 백엔드는 따로 두지 않는다 — 이 앱의 서버 쪽 코드가 master · 관측 · 알림 · backend 서버를 직접 부른다.
-지금 있는 것: 로그인(`/login`) · 로그인 뒤 홈(`/`, 화면 넷의 메뉴) · 화면 넷(`/deploys` · `/logs` · `/status` · `/login-attempts`) · 방문 기록(`/visits` — 아래 "방문 기록") · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/health` · 화면 넷과 두 상세의 데이터 경로(아래 "구성") · Claude 사용량(`/claude-usage` — 아래 "Claude 사용량") · 주인 표시(`/owner-mark` — 아래 "주인 표시").
+지금 있는 것: 로그인(`/login`) · 로그인 뒤 홈(`/`, 화면 넷의 메뉴) · 화면 넷(`/deploys` · `/logs` · `/status` · `/login-attempts`) · 방문 기록(`/visits` — 아래 "방문 기록") · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/health` · 화면 넷과 두 상세의 데이터 경로(아래 "구성") · Claude 사용량(`/claude-usage` — 아래 "Claude 사용량") · 알림 설정(`/alert-settings` — 아래 "알림 설정") · 주인 표시(`/owner-mark` — 아래 "주인 표시").
 
 ## 구성
 
@@ -81,6 +81,7 @@
   `CLAUDE_RUNNER_URL`(Claude 실행 자리의 주소 — 해석되는 http(s), 끝의 `/` 허용) · `CLAUDE_RUNNER_SETTINGS_SECRET`(실행 자리의 **설정용** 비밀값 — 호출용 비밀값과 다른 값) — 비면 Claude 사용량 화면의 칸이 "설정 없음"이고 상한 바꾸기는 503(실행 자리가 배포되기 전에도 어드민이 뜬다 · 시작 검사에 넣지 않는다). 비밀값만 비면 헬스(인증 없음)는 읽는다.
   `CLAUDE_RUNNER_SECRET`(실행 자리의 **호출용** 비밀값 — 실행 자리의 것과 같은 값 · 설정용과 다른 값) — 비면(또는 `CLAUDE_RUNNER_URL` · `LOG_REDIS_URL` 이 비면) 문제의 분석은 "설정 없음"이고 보내기는 503.
   `OWNER_COOKIE_SECRET`(주인 표시의 서명 열쇠 — backend 와 같은 값 · UTF-8 32바이트 이상 · **글자 그대로** 쓴다, 앞뒤 공백도 열쇠의 일부) · `OWNER_COOKIE_DOMAIN`(쿠키의 Domain — 어드민과 사이트가 함께 속한 상위 도메인, `ADMIN_ORIGIN` 의 호스트가 그 도메인이거나 그 아래) — 하나라도 쓸 수 없으면 주인 표시 화면이 "설정 없음"이고 표시하기는 503(시작 검사에 넣지 않는다). 열쇠만 없고 도메인이 맞으면 지우기는 된다.
+  `ALERT_SETTINGS_SECRET`(알림 서버의 **설정용** 비밀값 — 알림 서버의 것과 같은 값 · `ALERT_SECRET` 과 다른 값, 머리글 `X-Alert-Settings-Secret` 으로만 싣는다) — 비면 알림 설정 화면은 "설정 없음"이고 시험 발송은 503(알림 서버를 부르지 않는다 · `ALERT_SECRET` 으로 대신하지 않는다 · 시작 검사에 넣지 않는다).
   `LLM_URL`(llm 래퍼의 주소 — 해석되는 http(s), 끝의 `/` 허용 · 통신 지도의 의존의 선이 `GET /health` 를 부른다) — 비면 llm 의 선은 "설정 없음"이고 부르지 않는다(시작 검사에 넣지 않는다).
 
 ## 방문 기록
@@ -157,6 +158,15 @@
   - 확인 값 `cc1.<만든 시각>.<서명>` — 세션 서명 키의 HMAC-SHA256 으로 계정 · 만든 시각 · 앞 값의 바꾼 시각(`changed_at`) · 앞 값 · 새 값 전부를 묶는다(값 · 계정은 싣지 않는다, 상태 없음, 5분). 앞 값의 바꾼 시각을 묶어 넓힌 뒤 누가 같은 값으로 되돌려도 같은 확인 값으로 다시 넓히지 못한다. 용도 줄이 달라 재배포의 확인 값 · 세션 토큰과 서로 바꿔 끼워지지 않는다.
 - 결과(HTML): 바뀜 200(실행 자리가 돌려준 값) · 실행 자리가 값을 거절 422 · 설정 비밀값 거절 502 · 연결을 맺지 못함 502(바뀌지 않음 — 요청이 나가지 않았다고 말할 수 있을 때만) · **모름 504**(5xx · 기한 초과 · 보낸 뒤 끊김 — 실행 자리는 값을 쓴 뒤에도 5xx 를 낼 수 있다. 다시 보내지 않는다. 화면을 다시 열어 확인).
 - 로그: 한 번에 한 줄 `claude-limits:<결과> account=<계정> raise=<true|false|->`(올림인지 아직 모르는 단계의 거절은 `-` · 첫 걸음은 `confirmation_required`). 넓히는 바꿈의 PUT 결과 줄에만 ` from=<앞 값> to=<새 값>`(예 `on;total=30/10;chat=30/10` — 누가 무엇을 얼마에서 얼마로, 알림 서버에 보내는 사건은 아직 없다). 비밀번호 · 확인 값 · 비밀값 · 실행 자리의 주소는 로그 · 응답에 없다.
+
+## 알림 설정
+
+`/alert-settings` 는 알림 서버(`study-note-deploy-system-alert`)의 지금 설정을 보이고 채널마다 시험 알림을 보내는 화면이다(`GET /api/alert-settings` 는 같은 데이터의 JSON). 브라우저는 알림 서버를 부르지 않는다 — 어드민 서버가 세션을 확인한 뒤에만 `ALERT_URL` 의 두 경로(`GET /settings` · `POST /settings/test-send`)를 부르고, 설정용 비밀값은 머리글 `X-Alert-Settings-Secret` 으로만 싣는다(`X-Alert-Secret` 은 싣지 않는다).
+
+- 칸 넷: 감시 대상(이름 · 가린 주소 `${MONITOR_*_URL}/경로` · 정상의 기준) · 채널(종류 · 설정됨/안 됨 · 보내는 차례) · 규칙(연속 실패 수 · 다시 알림 간격 · 묶는 시간 · 바퀴 간격 · 요약 시각과 시간대 · 이 자리가 감시를 맡음) · 시험 발송 단추. 알림 서버가 준 글은 글로만 그린다. 응답의 모르는 칸은 무시하고, 아는 칸이 빠지거나 꼴이 다르면 그 칸만 "알 수 없음". 읽지 못하면 화면은 뜨고 까닭을 한 줄로(설정 없음 — 부르지 않는다 · 비밀값 거절됨 · 닿지 않음 · 그 밖). 읽기의 기한은 다른 호출과 같은 5초.
+- 시험 발송(`POST /api/alert-settings/test-send` — 폼, 스크립트 없음 · 확인 값 · 비밀번호를 묻지 않는다)의 차례: 출처(403 JSON) → 세션(401 JSON) → 계정 이름(`admin:<ADMIN_USER>` 로 쓸 수 있는가 — 422) → 설정(503) → 어드민 안의 간격(세션마다 10초에 한 번 — 429 "n초 뒤 다시". 앞의 거절은 간격을 먹지 않는다) → 알림 서버 호출 한 번(기한 28초 — 어드민 nginx 의 30초보다 짧게 · 다시 보내지 않는다).
+- 결과(HTML): 보냄 200(채널마다 성공 / 실패와 알림 서버가 가린 사유) · 너무 잦음 429(알림 서버는 모든 자리를 통틀어 30초에 한 번) · 설정 비밀값 거절 502 · 닿지 않음 502(보내지 않았다) · **모름 504**(기한 넘김 · 보낸 뒤 끊김 · 5xx — 보냈을 수도 있다, 채널을 직접 확인) · 그 밖 502.
+- 로그: 한 번에 한 줄 `alert-test-send:<sent|too_soon|rate_limited|not_configured|unauthorized|unreachable|unknown|unexpected|account_not_allowed|origin_rejected|unauthenticated> account=<계정>`(보냄은 뒤에 ` delivered=<성공 수>/<채널 수>`, 모름 · 그 밖은 ` status=<n>`). 채널의 사유 글 · 비밀값 · 알림 서버의 주소는 로그 · 응답에 없다.
 
 ## 주인 표시
 
