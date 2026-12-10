@@ -14,6 +14,9 @@ export interface ServerConfig {
   observeSecret: string;
   alertUrl: string;
   alertSecret: string;
+  /** 알림 서버의 **설정용** 비밀값(X-Alert-Settings-Secret — 알림 설정 화면의 GET /settings · 시험 발송 POST /settings/test-send) — **선택**: 비어 있어도 뜬다(그 화면이 "설정 없음").
+   * ALERT_SECRET 과 다른 값이고 그것으로 대신하지 않는다. 머리글로만 싣고 로그 · 응답 · 오류 문구에 내지 않는다. */
+  alertSettingsSecret: string;
   // 화면 넷이 부르는 서버(배포 이력 · 상태 한눈에) — 필수(missingScreenConfigKeys)
   deployMasterUrl: string;
   deploySecret: string;
@@ -57,6 +60,7 @@ export function readServerConfig(): ServerConfig {
     observeSecret: environmentValue("OBSERVE_SECRET"),
     alertUrl: environmentValue("ALERT_URL"),
     alertSecret: environmentValue("ALERT_SECRET"),
+    alertSettingsSecret: environmentValue("ALERT_SETTINGS_SECRET"),
     deployMasterUrl: environmentValue("DEPLOY_MASTER_URL"),
     deploySecret: environmentValue("DEPLOY_SECRET"),
     backendUrl: environmentValue("BACKEND_URL"),

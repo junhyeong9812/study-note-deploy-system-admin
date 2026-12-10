@@ -9,7 +9,7 @@ import { describe, expect, it } from "vitest";
 import { APP_DIRECTORY, routesFromAppDirectory } from "@/features/auth/lib/test-fakes";
 
 const SOURCE_DIRECTORY = fileURLToPath(new URL("..", import.meta.url));
-const SCREEN_FEATURES = ["deploys", "logs", "status", "login-attempts", "resources", "visits", "deploy-versions", "deploy-redeploy", "claude-usage", "incident-analysis", "owner-mark", "request-trace", "traffic-map"] as const;
+const SCREEN_FEATURES = ["deploys", "logs", "status", "login-attempts", "resources", "visits", "deploy-versions", "deploy-redeploy", "claude-usage", "incident-analysis", "owner-mark", "request-trace", "traffic-map", "alert-settings"] as const;
 
 /** 화면 경로 → 그 화면이 써야 하는 진입 모듈(경로가 생기면 검사가 켜진다). */
 const SCREEN_ENTRY_MODULES: Record<string, string> = {
@@ -27,6 +27,7 @@ const SCREEN_ENTRY_MODULES: Record<string, string> = {
   "/owner-mark": "@/features/owner-mark/server/",
   "/trace": "@/features/request-trace/server/",
   "/traffic": "@/features/traffic-map/server/",
+  "/alert-settings": "@/features/alert-settings/server/",
 };
 
 function sourceFiles(directory: string): string[] {
@@ -95,6 +96,7 @@ const API_ONLY_ENTRY_MODULES: readonly string[] = [
   "features/deploy-redeploy/server/redeploy-accept.ts",   // POST /api/deploys/redeploy(재배포 접수)만 — 화면이 없다
   "features/claude-usage/server/claude-limits-change.ts",   // POST /api/claude-usage/limits(상한 바꾸기)만 — 화면이 없다
   "features/owner-mark/server/owner-mark-change.ts",   // POST /api/owner-mark · /api/owner-mark/clear(주인 표시 심기 · 지우기)만 — 화면이 없다
+  "features/alert-settings/server/alert-test-send.ts",   // POST /api/alert-settings/test-send(시험 발송)만 — 화면이 없다
 ];
 
 /** 주석을 뺀 소스 — 세션 검증 호출을 주석의 글자로 채우지 못하게. */

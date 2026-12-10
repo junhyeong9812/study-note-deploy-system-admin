@@ -667,3 +667,66 @@ describe("브라우저 쪽 코드는 요청 ID 모듈을 가져오지 않는다(
     expect(source).not.toContain("@/shared/lib/request-id");
   });
 });
+
+// ---- 알림 설정(명세 ⑦ A2) — 화면 · 화면 데이터 · 시험 발송: 그 요청의 값 하나가 알림 서버 호출과 로그 줄에 ----
+// 알림 서버의 설정 두 경로는 X-Alert-Secret 이 아니라 X-Alert-Settings-Secret 을 싣는다 — 위의 공용 검사(SECRET_BY_ORIGIN)가 아니라 여기서 따로 본다.
+// 구현 모듈은 사례 안에서 불러온다(구현이 없을 때 이 사례만 빨강이고 위의 사례는 그대로 돈다).
+
+describe("알림 설정 — 들어온 ID 를 꼴만 보고 받고, 알림 서버의 설정 호출 · 로그 줄에 그 값 하나", () => {
+  const FAKE_ALERT_SETTINGS_SECRET_VALUE = "fake-alert-settings-secret-marker-s47";
+  let sessionOffset = 0;
+
+  beforeEach(() => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", FAKE_ALERT_SETTINGS_SECRET_VALUE);
+    // 시험 발송의 속도 제한은 세션마다 — 사례마다 다른 세션으로
+    sessionOffset += 1_000;
+    requestScope.cookieJar.set(SESSION_COOKIE_NAME, issueSessionToken(FAKE_SIGNING_KEY, Date.now() - 60_000 - sessionOffset));
+  });
+
+  /** 알림 서버의 설정 호출마다 — 그 요청의 값 하나 · 호출자 admin · 설정용 비밀값. 그 값을 돌려준다. */
+  function expectSettingsCallsCarry(calls: RecordedCall[], label: string, incoming: IncomingCase, expectedPaths: string[]): string {
+    expect(calls.map((call) => `${call.method} ${call.url.origin}${call.url.pathname}`), label).toEqual(expectedPaths);
+    const id = calls[0].headers.get("x-request-id");
+    if (incoming.expected !== null) expect(id, label).toBe(incoming.expected);
+    else expect(id, `${label} — 새 값의 꼴`).toMatch(NEW_ID);
+    for (const call of calls) {
+      expect(call.headers.get("x-request-id"), `${label} — 정확히 하나 · 그 요청의 값`).toBe(id);
+      expect(call.headers.get("x-caller-service")).toBe("admin");
+      expect(call.headers.get("x-alert-settings-secret")).toBe(FAKE_ALERT_SETTINGS_SECRET_VALUE);
+    }
+    for (const line of consoleLines) expect(lineId(line), `${label} — 로그 줄의 ID 자리: ${line}`).toBe(id);
+    return id!;
+  }
+
+  for (const incoming of INCOMING_CASES) {
+    it(`GET /api/alert-settings · ${incoming.label}`, async () => {
+      const route = await import("@/app/api/alert-settings/route");
+      const requestHeaders = incoming.headers();
+      await inRequest(requestHeaders, () => route.GET(apiRequest("/api/alert-settings", requestHeaders)));
+      expectSettingsCallsCarry(recorder.calls, `GET /api/alert-settings · ${incoming.label}`, incoming, [`GET ${FAKE_ALERT_URL}/settings`]);
+    });
+
+    it(`쪽 /alert-settings · ${incoming.label}`, async () => {
+      const page = await import("@/app/alert-settings/page");
+      const requestHeaders = incoming.headers();
+      await inRequest(requestHeaders, () => page.default());
+      expectSettingsCallsCarry(recorder.calls, `쪽 /alert-settings · ${incoming.label}`, incoming, [`GET ${FAKE_ALERT_URL}/settings`]);
+    });
+  }
+
+  for (const incoming of GIVEN_AND_NEW) {
+    it(`POST /api/alert-settings/test-send · ${incoming.label} — 알림 서버 호출과 결과 줄 alert-test-send: 의 ID 자리가 그 요청의 값`, async () => {
+      const route = await import("@/app/api/alert-settings/test-send/route");
+      const requestHeaders = incoming.headers();
+      const response = await inRequest(requestHeaders, () => route.POST(formRequest("/api/alert-settings/test-send", requestHeaders, "")));
+      expect(response.status).toBe(504);   // 알림 서버가 503 — 보냈는지 모른다
+      const id = expectSettingsCallsCarry(recorder.calls, `시험 발송 · ${incoming.label}`, incoming, [`POST ${FAKE_ALERT_URL}/settings/test-send`]);
+      const lines = consoleLines.filter((line) => line.includes(":alert-test-send:"));
+      expect(lines).toHaveLength(1);
+      expect(lineId(lines[0])).toBe(id);
+      expect(id).not.toBe("alert-test-send");
+      // 본문의 requested_by 는 그대로 — 추적 ID 를 본문에 싣지 않는다
+      expect(JSON.parse(String(recorder.calls[0].body))).toEqual({ requested_by: `admin:${FAKE_ADMIN_ID}` });
+    });
+  }
+});
