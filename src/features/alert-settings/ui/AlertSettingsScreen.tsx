@@ -222,11 +222,11 @@ function appliedText(applied: boolean | null): ReactNode {
 function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData["revisions"]; edit: EditState }) {
   if (revisions === null || !revisions.ok) return <p className={styles.unknown}>{edit.ok ? NO_REVISIONS : edit.reason}</p>;
   if (revisions.value.length === 0) return <p className={parts.empty}>판이 없습니다.</p>;
-  /** 되돌리기 단추가 없는 까닭(있으면 null) — 도는 판 · 저장된 최신 판(되돌려도 바뀐 것이 없다) · 읽을 수 없는 판. 편집을 못 하면 "—". */
+  /** 되돌리기 단추가 없는 까닭(있으면 null) — 저장된 최신 판(되돌려도 바뀐 것이 없다) · 읽을 수 없는 판 둘뿐. 도는 판은 숨기지 않는다
+   * (최신 판이 아니면 도는 판으로 되돌리기가 곧 적용될 변경의 취소 · 깨진 최신 판에서 빠져나오는 길이다). 편집을 못 하면 "—". */
   const noRestoreReason = (summary: AlertRevisionSummary): string | null => {
     if (!edit.ok) return "—";
     const reasons = [
-      ...(summary.id === edit.runningRevision ? ["도는 판"] : []),
       ...(summary.id === edit.latestRevision ? ["최신 판"] : []),
       ...(summary.readable ? [] : ["읽을 수 없음"]),
     ];
@@ -254,7 +254,7 @@ function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData
                 <td>{namesOr(summary, (difference) => difference.added)}</td>
                 <td>{namesOr(summary, (difference) => difference.removed)}</td>
                 <td>{namesOr(summary, (difference) => difference.changed)}</td>
-                <td className={styles.nowrap}>{appliedText(summary.applied)}</td>
+                <td className={styles.nowrap}>{appliedText(summary.applied)}{edit.ok && summary.id === edit.runningRevision && " · 도는 판"}</td>
                 <td className={styles.nowrap}>
                   {noRestoreReason(summary) === null
                     ? (
