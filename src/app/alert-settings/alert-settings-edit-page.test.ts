@@ -2,7 +2,7 @@
  * 가짜 알림 서버(alert-monitor-test-fakes — 판 셋 · 도는 판 = 최신 = 3)를 전역 fetch 로 거쳐 본다.
  * - 감시 대상 칸: 도는 판의 목록 + "판 N" · 최신이 더 크면 "판 M … 곧 적용됩니다(다음 감시 바퀴)" · 비상이면 까닭 한 줄 · 줄마다 "고치기" · "빼기"(스크립트 없는 POST 폼).
  * - 더하기 칸(alert-settings-monitor-add): 이름 · 주소 설정(알림 서버가 준 address_variables 에서만 고르는 select — 자유 입력 없음) · 경로 · 정상의 기준(select).
- * - 판의 기록 칸(alert-settings-revisions): 최근 판(번호 · 시각 · 누가 · 대상 수 · 더함 · 뺌 · 고침 · 적용됨) · 줄마다 "이 판으로 되돌리기"(도는 판 · 읽을 수 없는 판에는 없다 — "읽을 수 없음").
+ * - 판의 기록 칸(alert-settings-revisions): 최근 판(번호 · 시각 · 누가 · 대상 수 · 더함 · 뺌 · 고침 · 적용됨) · 줄마다 "이 판으로 되돌리기"(저장된 최신 판 · 읽을 수 없는 판에만 없다 — "최신 판" · "읽을 수 없음". 도는 판이 최신 판이 아니면 도는 판에도 있다).
  * - 판 기능을 못 쓰면(503 · 판이 없음) 편집 칸은 까닭 한 줄만 · 폼 없음 · A2 의 읽기 칸(감시 대상 · 채널 · 규칙 · 시험 발송)은 그대로.
  * - 알림 서버가 준 글은 무력화 · 화면 · 로그에 비밀값 · 주소 없음. 읽기만(쓰기 · 불러 보기 0) · 기한 5초.
  * 칸의 표식은 A2 와 같은 꼴: <section aria-labelledby="alert-settings-<칸>-title"> + <h2 id="alert-settings-<칸>-title">. */
@@ -261,7 +261,7 @@ describe("판의 기록 칸 — 최근 판 · 누가 · 차이 · 적용됨 · �
     expect(textOf(rows["판 4"])).not.toContain("적용됨");
   });
 
-  it("되돌리기 — 도는 판(3)에는 없고 앞 판(2 · 1)에는 '이 판으로 되돌리기' 폼(action /api/alert-settings/revisions/restore · 숨은 칸 revision 하나 · 비밀번호 칸 없음)", async () => {
+  it("되돌리기 — 저장된 최신 판(3 — 도는 판이기도 하다)에는 없고 앞 판(2 · 1)에는 '이 판으로 되돌리기' 폼(action /api/alert-settings/revisions/restore · 숨은 칸 revision 하나 · 비밀번호 칸 없음)", async () => {
     const rows = rowHtml(section(await render(), "revisions"));
     expect(forms(rows["판 3"])).toEqual([]);
     for (const [title, id] of [["판 2", "2"], ["판 1", "1"]] as const) {
@@ -375,22 +375,45 @@ function ariaLabels(fragment: string, tag: "button" | "summary"): string[] {
   return [...fragment.matchAll(new RegExp(`<${tag}[^>]*aria-label="([^"]*)"`, "g"))].map((match) => match[1]);
 }
 
-describe("되돌리기 단추 — 도는 판과 저장된 최신 판에는 없고 그 칸에 까닭", () => {
-  it("도는 판 3 · 최신 판 4(적용 전) → 판 4 · 판 3 에는 폼이 없고 칸에 '최신 판' · '도는 판' · 판 2 · 판 1 에는 폼", async () => {
+// 숨기는 기준은 "저장된 최신 판"과 "읽을 수 없는 판" 둘뿐이다(명세 「A3 — 재점검 뒤 바로잡은 계약」 12-10 16:25) — 도는 판이 최신 판이 아니면 도는 판에도 단추가 있다
+describe("되돌리기 단추 — 저장된 최신 판과 읽을 수 없는 판에만 없고 그 칸에 까닭", () => {
+  it("도는 판 3 · 최신 판 4(적용 전) → 판 4 에는 폼이 없고 칸에 '최신 판' · 판 3(도는 판)에는 되돌리기 폼(revision=3 · aria-label '판 3 로 되돌리기') · 판 2 · 판 1 에도 폼", async () => {
     alert.addRevision([BACKEND_LINE, BACKEND_DEPS_LINE]);
     const rows = rowHtml(section(await render(), "revisions"));
     expect(forms(rows["판 4"])).toEqual([]);
     expect(lastCellText(rows["판 4"])).toContain("최신 판");
-    expect(forms(rows["판 3"])).toEqual([]);
-    expect(lastCellText(rows["판 3"])).toContain("도는 판");
+    expect(forms(rows["판 3"]), "도는 판 3 의 되돌리기 폼").toHaveLength(1);
+    const [running, ...rest] = forms(rows["판 3"]);
+    expect(rest).toEqual([]);
+    expect(running.action).toBe(RESTORE_ACTION);
+    expect(running.hidden).toEqual({ revision: "3" });
+    expect(running.button).toBe("이 판으로 되돌리기");
+    expect(ariaLabels(rows["판 3"], "button")).toEqual(["판 3 로 되돌리기"]);
     expect(forms(rows["판 2"])).toHaveLength(1);
     expect(forms(rows["판 1"])).toHaveLength(1);
   });
 
-  it("도는 판 = 최신 판(3)이면 한 줄에 까닭 — '도는 판' · '최신 판' 가운데 하나 이상 · '—' 만이 아니다", async () => {
+  it("도는 판 = 최신 판(3)이면 폼이 없고 칸의 까닭은 '최신 판'", async () => {
     const rows = rowHtml(section(await render(), "revisions"));
     expect(forms(rows["판 3"])).toEqual([]);
-    expect(lastCellText(rows["판 3"])).toMatch(/도는 판|최신 판/);
+    expect(lastCellText(rows["판 3"])).toContain("최신 판");
+  });
+
+  it("판이 씨앗 1(적용됨 · 도는 판)과 깨진 2(저장된 최신 · 읽을 수 없음) 둘뿐 → 판 1 에 되돌리기 폼이 있다(막다른 길이 없다) · 판 2 에는 없고 '읽을 수 없음'", async () => {
+    alert.revisions = [
+      { id: 1, created_at: "2026-12-10T00:00:00Z", created_by: "seed", monitors: [BACKEND_LINE, BACKEND_DEPS_LINE], applied: true },
+      { id: 2, created_at: "2026-12-10T01:00:00Z", created_by: "admin·fake-admin-id-zq", monitors: null, applied: false },
+    ];
+    alert.runningRevision = 1;
+    const rows = rowHtml(section(await render(), "revisions"));
+    expect(Object.keys(rows)).toEqual(["판 2", "판 1"]);
+    expect(forms(rows["판 1"]), "씨앗 판 1 의 되돌리기 폼").toHaveLength(1);
+    const [seed, ...rest] = forms(rows["판 1"]);
+    expect(rest).toEqual([]);
+    expect(seed.action).toBe(RESTORE_ACTION);
+    expect(seed.hidden).toEqual({ revision: "1" });
+    expect(forms(rows["판 2"])).toEqual([]);
+    expect(lastCellText(rows["판 2"])).toContain("읽을 수 없음");
   });
 
   it("읽을 수 없는 판의 되돌리기 칸 → '읽을 수 없음'", async () => {

@@ -707,6 +707,19 @@ describe("빼기 · 되돌리기의 첫 걸음 — 확인 화면 + 비밀번호 
     expect(attemptCalls()).toHaveLength(0);
   });
 
+  it("도는 판 3 · 적용 전 최신 판 4 에서 판 3 으로 되돌리기 → 첫 걸음 확인 화면(판 4 에서 더한 docs 가 '뺌') · 둘째 걸음이 POST /settings/revisions/3/restore {base_revision: 4}", async () => {
+    alert.addRevision([BACKEND_LINE, BACKEND_DEPS_LINE, FRONT_LINE, monitorLine("docs", "MONITOR_FRONT_URL", "/docs")]);
+    useSession();
+    const html = await expectPage(await post("restore", { revision: "3" }), 200);
+    expect(textOf(html)).toMatch(/뺌:\s*docs\b/);
+    const hidden = formOf(html)!.hidden;
+    expect(hidden).toEqual({ revision: "3", base_revision: "4", confirmation: hidden.confirmation });
+    expect((await post("restore", { ...hidden, password: FAKE_PASSWORD })).status).toBe(200);
+    expect(alert.writes()).toHaveLength(1);
+    expect(alert.writes()[0].path).toBe("/settings/revisions/3/restore");
+    expect(alert.writes()[0].body).toEqual({ requested_by: REQUESTED_BY, base_revision: 4 });
+  });
+
   it("되돌리기의 차이 — 판 2 → 지금 3: '고침: front'", async () => {
     useSession();
     const text = textOf(await expectPage(await post("restore", { revision: "2" }), 200));
