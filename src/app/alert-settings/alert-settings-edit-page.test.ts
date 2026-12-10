@@ -184,7 +184,7 @@ describe("감시 대상 칸 — 도는 판 · 곧 적용 · 비상의 까닭", (
 });
 
 describe("감시 대상 칸 — 줄마다 '고치기' · '빼기'(스크립트 없는 POST 폼 · 비밀번호는 확인 화면에서)", () => {
-  it("줄마다 고치기 폼: action /api/alert-settings/monitors/edit · 숨은 칸 target=<이름> · 이름 · 주소 설정 select(address_variables 만) · 경로 · 기준 select · 자유 주소 칸 없음", async () => {
+  it("줄마다 고치기 폼: action /api/alert-settings/monitors/edit · 숨은 칸 target=<이름> · 주소 설정 select(address_variables 만) · 경로 · 기준 select · 이름 칸 · 자유 주소 칸 없음", async () => {
     const rows = rowHtml(section(await render(), "monitors"));
     for (const name of ["backend", "backend-deps", "front"]) {
       const edit = forms(rows[name]).find((form) => form.action === EDIT_ACTION);
@@ -193,7 +193,9 @@ describe("감시 대상 칸 — 줄마다 '고치기' · '빼기'(스크립트 �
       expect(edit!.hidden).toEqual({ target: name });
       expect(edit!.selects.address_variable).toEqual([...FAKE_ADDRESS_VARIABLES]);
       expect(edit!.selects.expect).toEqual(["status", "components"]);
-      expect(inputNames(edit!).sort()).toEqual(["name", "path", "target"]);
+      // 고치기는 이름을 바꾸지 않는다(사용자가 정한 것 — 12-10 16:14) — 이름 칸이 없고 대상의 이름은 줄의 머리에 글로 보인다
+      expect(inputNames(edit!).sort()).toEqual(["path", "target"]);
+      expect(Object.keys(edit!.selects).sort()).toEqual(["address_variable", "expect"]);
       expect(edit!.inputs.some((input) => /type="password"/.test(input))).toBe(false);
       expect(edit!.button).toContain("고치기");
     }
@@ -455,9 +457,10 @@ describe("고치기 폼의 처음 값 — 그 줄의 지금 값(테스트의 빈
   it.each([
     ["front", "/healthz", "MONITOR_FRONT_URL", "status"],
     ["backend-deps", "/api/health/dependencies", "MONITOR_BACKEND_URL", "components"],
-  ])("%s → 이름 %s · 경로 %s · 주소 설정 %s · 기준 %s 이 미리 채워진다", async (name, path, addressVariable, expect_) => {
+  ])("%s → 경로 %s · 주소 설정 %s · 기준 %s 이 미리 채워진다(이름 칸은 없다)", async (name, path, addressVariable, expect_) => {
     const form = editForm(rowHtml(section(await render(), "monitors"))[name]);
-    expect(inputValue(form, "name")).toBe(name);
+    expect(inputValue(form, "name")).toBeNull();   // 이름 칸이 없다 — 고치기는 이름을 바꾸지 않는다
+    expect(inputValue(form, "target")).toBe(name);
     expect(inputValue(form, "path")).toBe(path);
     expect(selectedOption(form, "address_variable")).toEqual([addressVariable]);
     expect(selectedOption(form, "expect")).toEqual([expect_]);
@@ -478,5 +481,46 @@ describe("기한 신호 — 화면의 호출(GET /settings · GET /settings/revi
     await render();
     expect(alert.requests.map((request) => request.path).sort()).toEqual(["/settings", "/settings/revisions"]);
     for (const request of alert.requests) expect(request.init.signal, request.path).toBeInstanceOf(AbortSignal);
+  });
+});
+
+// ================================================================ 사용자가 정한 것(명세 「A3 — 사용자가 정한 것」 12-10 16:14)
+
+describe("고치기는 이름을 바꾸지 않는다 — 폼 안에 이름을 바꾸는 법의 안내", () => {
+  it("줄마다 고치기 폼 안에 '빼'와 '더하'가 든 안내 한 줄(이름을 바꾸려면 빼고 다시 더한다)", async () => {
+    const rows = rowHtml(section(await render(), "monitors"));
+    for (const name of ["backend", "backend-deps", "front"]) {
+      const form = /<form[^>]*action="\/api\/alert-settings\/monitors\/edit"[^>]*>([\s\S]*?)<\/form>/.exec(rows[name])?.[1] ?? "";
+      const hints = [...form.matchAll(/<(p|span|small|div)[^>]*>([^<]*)<\/\1>/g)].map((match) => match[2]).filter((text) => text.includes("이름") && text.includes("빼") && text.includes("더하"));
+      expect(hints, `${name} 의 고치기 폼 안내`).toHaveLength(1);
+    }
+  });
+});
+
+describe("위험한 단추 — '빼기' · '이 판으로 되돌리기'는 같은 class 이고 다른 단추와 다르다 · 보이는 글은 그대로", () => {
+  function buttonClass(fragment: string, text: string): string | null {
+    for (const [, attributes, inner] of fragment.matchAll(/<button([^>]*)>([\s\S]*?)<\/button>/g)) {
+      if (textOf(inner).trim() === text) return /class="([^"]*)"/.exec(attributes)?.[1] ?? "";
+    }
+    return null;
+  }
+
+  it("빼기 class == 되돌리기 class(비어 있지 않다) ≠ 고치기 제출 · 더하기 · 시험 발송의 class", async () => {
+    const html = await render();
+    const remove = buttonClass(section(html, "monitors"), "빼기");
+    const restore = buttonClass(section(html, "revisions"), "이 판으로 되돌리기");
+    expect(remove, "빼기 단추").not.toBeNull();
+    expect(restore, "되돌리기 단추").not.toBeNull();
+    expect(remove).not.toBe("");
+    expect(restore).toBe(remove);
+    const others = [
+      buttonClass(section(html, "monitors"), "고치기 — 확인 화면으로"),
+      buttonClass(section(html, "monitor-add"), "더하기 — 확인 화면으로"),
+      buttonClass(section(html, "test-send"), "시험 발송"),
+    ];
+    for (const other of others) {
+      expect(other, "비교할 단추").not.toBeNull();
+      expect(other).not.toBe(remove);
+    }
   });
 });

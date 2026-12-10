@@ -732,7 +732,7 @@ describe("알림 설정 — 들어온 ID 를 꼴만 보고 받고, 알림 서버
   // ---- 감시 대상 편집(명세 ⑦ A3) — 네 쓰기 경로(첫 걸음): 알림 서버 호출마다 그 요청의 값 하나 · 결과 줄 alert-monitor: 의 ID 자리가 그 값 ----
   const MONITOR_CHANGE_ROUTES: [string, () => Promise<unknown>, string][] = [
     ["/api/alert-settings/monitors/add", () => import("@/app/api/alert-settings/monitors/add/route"), "name=llm-new&address_variable=MONITOR_LLM_URL&path=%2Fv1%2Fhealth&expect=status"],
-    ["/api/alert-settings/monitors/edit", () => import("@/app/api/alert-settings/monitors/edit/route"), "target=front&name=front&address_variable=MONITOR_FRONT_URL&path=%2Fready&expect=status"],
+    ["/api/alert-settings/monitors/edit", () => import("@/app/api/alert-settings/monitors/edit/route"), "target=front&address_variable=MONITOR_FRONT_URL&path=%2Fready&expect=status"],
     ["/api/alert-settings/monitors/remove", () => import("@/app/api/alert-settings/monitors/remove/route"), "target=front"],
     ["/api/alert-settings/revisions/restore", () => import("@/app/api/alert-settings/revisions/restore/route"), "revision=2"],
   ];

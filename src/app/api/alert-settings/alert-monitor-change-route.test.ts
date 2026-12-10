@@ -63,7 +63,8 @@ const ROUTE_MODULES: Record<Action, () => Promise<Record<string, unknown>>> = {
 /** 첫 걸음의 칸 — 화면의 폼이 보내는 것. */
 const FIRST_FIELDS: Record<Action, Fields> = {
   add: { name: "llm-new", address_variable: "MONITOR_LLM_URL", path: "/v1/health", expect: "status" },
-  edit: { target: "front", name: "front", address_variable: "MONITOR_FRONT_URL", path: "/ready", expect: "status" },
+  // 고치기는 이름을 바꾸지 않는다(사용자가 정한 것 — 12-10 16:14) — 대상(target)과 세 칸만 보낸다
+  edit: { target: "front", address_variable: "MONITOR_FRONT_URL", path: "/ready", expect: "status" },
   remove: { target: "front" },
   restore: { revision: "2" },
 };
@@ -482,7 +483,7 @@ describe("더하기 · 고치기의 첫 걸음 — probe 로 한 번 불러 본 
 
   it("고치기 — 대상이 최신 판의 목록에 없으면 409 '그사이 바뀌었습니다' · 불러 보기 · 쓰기 0", async () => {
     useSession();
-    const html = await expectPage(await post("edit", { ...FIRST_FIELDS.edit, target: "gone", name: "gone" }), 409);
+    const html = await expectPage(await post("edit", { ...FIRST_FIELDS.edit, target: "gone" }), 409);
     expect(textOf(html)).toContain("그사이 바뀌었습니다");
     expect(alert.probes()).toHaveLength(0);
     expect(alert.writes()).toHaveLength(0);
@@ -516,13 +517,23 @@ describe("더하기 · 고치기의 둘째 걸음 — 최신 판의 목록에 �
     expect(alert.writes()[0].body).toEqual({ requested_by: REQUESTED_BY, base_revision: 3, monitors: [BACKEND_LINE, BACKEND_DEPS_LINE, EDITED_FRONT] });
   });
 
-  it("고치기로 이름을 바꾸면 그 자리(차례)에서 바뀐다 — backend-deps → deps", async () => {
+  it("고치기로 쓴 목록 — 그 줄의 이름은 target 그대로 · 세 칸(주소 설정 · 경로 · 기준)만 바뀐다 · 자리(차례) 그대로", async () => {
     useSession();
-    const fields = { target: "backend-deps", name: "deps", address_variable: "MONITOR_BACKEND_URL", path: "/api/health/dependencies", expect: "components" };
+    const fields = { target: "backend-deps", address_variable: "MONITOR_LLM_URL", path: "/deps", expect: "status" };
     expect((await confirmedChange("edit", fields)).status).toBe(200);
     expect(alert.writes()[0].body).toEqual({
-      requested_by: REQUESTED_BY, base_revision: 3, monitors: [BACKEND_LINE, monitorLine("deps", "MONITOR_BACKEND_URL", "/api/health/dependencies", "components"), FRONT_LINE],
+      requested_by: REQUESTED_BY, base_revision: 3, monitors: [BACKEND_LINE, monitorLine("backend-deps", "MONITOR_LLM_URL", "/deps", "status"), FRONT_LINE],
     });
+  });
+
+  it("장애 중인 대상을 고쳐도(주소 설정만 바꿈) 목록에 그 이름이 남는다 — 고치기로 빼기의 비밀번호 · 장애 경고를 건너뛰지 못한다", async () => {
+    alert.downNames = ["front"];
+    useSession();
+    expect((await confirmedChange("edit", { target: "front", address_variable: "MONITOR_LLM_URL", path: "/healthz", expect: "status" })).status).toBe(200);
+    const written = (alert.writes()[0].body as { monitors: FakeMonitorLine[] }).monitors;
+    expect(written.map((line) => line.name)).toEqual(["backend", "backend-deps", "front"]);
+    expect(written[2]).toEqual(monitorLine("front", "MONITOR_LLM_URL", "/healthz", "status"));
+    expect(attemptCalls()).toHaveLength(0);
   });
 
   it("목록은 도는 판이 아니라 저장된 최신 판에서 읽는다 — 도는 판 3 · 최신 4 이면 판 4 의 목록 + 새 줄 · base_revision 4", async () => {
@@ -600,6 +611,9 @@ describe("확인 값 — 없거나 낡거나 다른 내용 · 다른 판 번호 
     ["더하기 — 다른 판 번호(3 → 2)", "add", (hidden) => ({ ...hidden, base_revision: "2" })],
     ["고치기 — 대상을 바꿔 씀(front → backend)", "edit", (hidden) => ({ ...hidden, target: "backend" })],
     ["고치기 — 다른 판 번호(3 → 4)", "edit", (hidden) => ({ ...hidden, base_revision: "4" })],
+    ["고치기 — 숨은 칸의 주소 설정을 바꿔 씀", "edit", (hidden) => ({ ...hidden, address_variable: "MONITOR_LLM_URL" })],
+    ["고치기 — 숨은 칸의 경로를 바꿔 씀", "edit", (hidden) => ({ ...hidden, path: "/admin" })],
+    ["고치기 — 숨은 칸의 기준을 바꿔 씀", "edit", (hidden) => ({ ...hidden, expect: "components" })],
     ["빼기 — 대상을 바꿔 씀(front → backend)", "remove", (hidden) => ({ ...hidden, target: "backend", password: FAKE_PASSWORD })],
     ["빼기 — 다른 판 번호", "remove", (hidden) => ({ ...hidden, base_revision: "2", password: FAKE_PASSWORD })],
     ["되돌리기 — 판을 바꿔 씀(2 → 1)", "restore", (hidden) => ({ ...hidden, revision: "1", password: FAKE_PASSWORD })],
@@ -621,7 +635,9 @@ describe("확인 값 — 없거나 낡거나 다른 내용 · 다른 판 번호 
   it("더하기의 확인 값으로 고치기 경로를 부르면 → 400 · 쓰기 0(동작에 묶임)", async () => {
     useSession();
     const hidden = await confirmationStep("add");
-    const response = await post("edit", { ...hidden, target: "llm-new" });
+    // 더하기의 name 칸은 빼고(고치기는 name 칸을 받지 않는다) 대상만 얹는다 — 동작이 달라 확인 값이 맞지 않아야 한다
+    const { name: _name, ...withoutName } = hidden;
+    const response = await post("edit", { ...withoutName, target: "llm-new" });
     expect(response.status).toBe(400);
     expect(alert.writes()).toHaveLength(0);
   });
@@ -1234,37 +1250,39 @@ describe("로그 — 첫 걸음의 낱말(빼기 · 되돌리기) · 고치기�
     expect(lines[0]).toContain(piece);
   });
 
-  // 고치기로 이름을 바꾸는 것은 지금은 허용이라 그 사례로 본다 — 이름 변경에 대한 사용자의 답에 따라 뒤에 바뀔 수 있다
-  it("고치기로 이름을 바꾸면 saved 줄에 옛 이름(target=backend-deps)과 새 이름(name=deps)이 함께 · 이름이 그대로면 name= 이 없다", async () => {
+  it("고치기 saved 줄 — target=<대상> · 이름이 바뀌지 않으므로 ' name=' 덧붙임이 없다", async () => {
     useSession();
-    const fields = { target: "backend-deps", name: "deps", address_variable: "MONITOR_BACKEND_URL", path: "/api/health/dependencies", expect: "components" };
-    const hidden = await confirmationStep("edit", fields);
+    const hidden = await confirmationStep("edit", { ...FIRST_FIELDS.edit, path: "/live" });
     consoleLines.length = 0;
     await post("edit", hidden);
-    const [renamed] = monitorLines();
-    expect(renamed).toMatch(/:alert-monitor:saved\b/);
-    expect(renamed).toContain("target=backend-deps");
-    expect(renamed).toContain("name=deps");
-    const sameName = await confirmationStep("edit", { ...FIRST_FIELDS.edit, path: "/live" });
-    consoleLines.length = 0;
-    await post("edit", sameName);
-    expect(monitorLines()[0]).toMatch(/:alert-monitor:saved\b/);
-    expect(monitorLines()[0]).not.toContain(" name=");
+    const [saved] = monitorLines();
+    expect(saved).toMatch(/:alert-monitor:saved\b/);
+    expect(saved).toContain("target=front");
+    expect(saved).not.toContain(" name=");
   });
 });
 
-describe("고치기의 첫 걸음 — 이름 겹침 · 바뀐 것 없음은 probe 전에 422(테스트의 빈 곳)", () => {
-  it("다른 줄과 이름이 겹치면(front → backend) 첫 걸음 422 '같은 이름의 감시 대상이 이미 있습니다' · probe 0 · 쓰기 0", async () => {
+describe("고치기의 첫 걸음 — name 칸은 받지 않는다(400) · 바뀐 것 없음은 probe 전에 422", () => {
+  it.each([["다른 줄과 같은 이름", "backend"], ["새 이름", "web"], ["대상과 같은 이름", "front"]])("첫 걸음에 name 칸(%s)이 오면 400 '요청의 꼴이 맞지 않습니다'(모르는 칸) · 알림 서버 호출 0", async (_label, name) => {
     useSession();
-    const html = await expectPage(await post("edit", { ...FIRST_FIELDS.edit, name: "backend" }), 422);
-    expect(textOf(html)).toContain("같은 이름의 감시 대상이 이미 있습니다");
-    expect(alert.probes()).toHaveLength(0);
-    expect(alert.writes()).toHaveLength(0);
+    const html = await expectPage(await post("edit", { ...FIRST_FIELDS.edit, name }), 400);
+    expect(textOf(html)).toContain("요청의 꼴이 맞지 않습니다");
+    expect(alert.requests).toHaveLength(0);
+  });
+
+  it("둘째 걸음에 name 칸을 끼워 넣어도 400 · 알림 서버 호출 0(첫 걸음 뒤로) · 새 판 없음", async () => {
+    useSession();
+    const hidden = await confirmationStep("edit");
+    const before = alert.requests.length;
+    const html = await expectPage(await post("edit", { ...hidden, name: "web" }), 400);
+    expect(textOf(html)).toContain("요청의 꼴이 맞지 않습니다");
+    expect(alert.requests).toHaveLength(before);
+    expect(alert.revisions).toHaveLength(3);
   });
 
   it("지금 값과 같으면(front · MONITOR_FRONT_URL · /healthz · status) 첫 걸음 422 '바뀐 것이 없습니다' · 확인 화면 없음 · 쓰기 0", async () => {
     useSession();
-    const html = await expectPage(await post("edit", { target: "front", name: "front", address_variable: "MONITOR_FRONT_URL", path: "/healthz", expect: "status" }), 422);
+    const html = await expectPage(await post("edit", { target: "front", address_variable: "MONITOR_FRONT_URL", path: "/healthz", expect: "status" }), 422);
     expect(textOf(html)).toContain("바뀐 것이 없습니다");
     expect(html).not.toMatch(/<form/i);
     expect(alert.writes()).toHaveLength(0);
