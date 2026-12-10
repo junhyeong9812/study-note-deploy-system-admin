@@ -70,8 +70,9 @@ function logOutcome(account: string, outcome: string, suffix = "", level: "info"
   void log(currentRequestId(), `alert-test-send:${outcome} account=${account}${suffix}`, level);
 }
 
-/** 결과 화면 — 서버에서 그린 최소한의 HTML(스크립트 없음) · 알림 설정 화면으로 돌아가는 링크. 받은 글은 모두 escapeHtml 을 거친다. */
-function resultPage(status: number, title: string, detail: string, extraHtml = ""): Response {
+/** 결과 화면 — 서버에서 그린 최소한의 HTML(스크립트 없음) · 알림 설정 화면으로 돌아가는 링크. 받은 글은 모두 escapeHtml 을 거친다.
+ * 감시 대상 편집(alert-monitor-change)의 확인 · 결과 화면도 이 틀을 쓴다(extraHtml 은 부르는 쪽이 무력화한 HTML). */
+export function resultPage(status: number, title: string, detail: string, extraHtml = ""): Response {
   const html = "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     + "<title>알림 설정 · study-note 어드민</title></head>"
     + "<body style=\"font-family: system-ui, sans-serif; line-height: 1.6; margin: 0;\"><main style=\"max-width: 40rem; margin: 0 auto; padding: 1.5rem 1rem;\">"
