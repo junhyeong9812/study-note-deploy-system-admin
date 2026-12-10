@@ -154,7 +154,7 @@ function MonitorsBody({ monitors, edit }: { monitors: AlertMonitor[] | null; edi
         <thead>
           <tr>
             <th scope="col">이름</th><th scope="col">주소(가린 꼴)</th><th scope="col">정상의 기준</th>
-            {edit.ok && <th scope="col">바꾸기</th>}
+            {edit.ok && <th className={styles.nowrap} scope="col">바꾸기</th>}
           </tr>
         </thead>
         <tbody>
@@ -164,7 +164,7 @@ function MonitorsBody({ monitors, edit }: { monitors: AlertMonitor[] | null; edi
               <td className={styles.address}>{textOr(monitor.address)}</td>
               <td>{textOr(monitor.expect)}</td>
               {edit.ok && (
-                <td>{monitor.name === null ? <Unknown /> : <MonitorRowActions monitor={{ ...monitor, name: monitor.name }} index={index} choices={edit.addressVariables} />}</td>
+                <td className={styles.nowrap}>{monitor.name === null ? <Unknown /> : <MonitorRowActions monitor={{ ...monitor, name: monitor.name }} index={index} choices={edit.addressVariables} />}</td>
               )}
             </tr>
           ))}
@@ -228,13 +228,13 @@ function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData
           <thead>
             <tr>
               <th scope="col">판</th><th scope="col">시각</th><th scope="col">누가</th><th scope="col">대상 수</th>
-              <th scope="col">더함</th><th scope="col">뺌</th><th scope="col">고침</th><th scope="col">적용</th><th scope="col">되돌리기</th>
+              <th scope="col">더함</th><th scope="col">뺌</th><th scope="col">고침</th><th scope="col">적용</th><th className={styles.nowrap} scope="col">되돌리기</th>
             </tr>
           </thead>
           <tbody>
             {revisions.value.map((summary) => (
               <tr key={summary.id}>
-                <th scope="row">{`판 ${summary.id}`}</th>
+                <th className={styles.nowrap} scope="row">{`판 ${summary.id}`}</th>
                 <td>{summary.createdAt === null ? <Unknown /> : formatKoreanTime(summary.createdAt)}</td>
                 <td>{textOr(summary.createdBy)}</td>
                 <td>{summary.readable ? (summary.monitorCount === null ? <Unknown /> : String(summary.monitorCount)) : <span className={styles.unknown}>읽을 수 없음</span>}</td>
@@ -242,7 +242,7 @@ function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData
                 <td>{namesOr(summary, (difference) => difference.removed)}</td>
                 <td>{namesOr(summary, (difference) => difference.changed)}</td>
                 <td>{appliedText(summary.applied)}</td>
-                <td>
+                <td className={styles.nowrap}>
                   {canRestore(summary)
                     ? (
                       <form method="post" action={REVISION_RESTORE_ACTION}>
