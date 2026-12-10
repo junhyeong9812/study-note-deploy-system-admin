@@ -2,7 +2,7 @@
  * 차례(앞 단계가 거절하면 뒤 단계가 없다 — 배포된 서버에서는 세션이 없으면 middleware 가 이보다 먼저 401):
  *   출처(isAllowedOrigin — 403 JSON origin_rejected) → 세션(requireApiSession — 401 JSON)
  *   → 계정 이름(requested_by = requestedByFor(ADMIN_USER) — null 이면 422 HTML, 다른 쓰기 동작과 같다)
- *   → 설정(ALERT_URL · ALERT_SETTINGS_SECRET — 없으면 503 HTML. 머리글로 실을 수 없는 글자 · 계정 정보가 든 주소는 호출 직전에 클라이언트가 같은 503 으로 — 이때는 간격을 먹는다. ALERT_SECRET 으로 대신하지 않는다)
+ *   → 설정(ALERT_URL · ALERT_SETTINGS_SECRET — 비었거나 · 비밀값에 머리글로 실을 수 없는 글자 · 계정 정보가 든 주소처럼 요청을 만들 수 없으면 503 HTML. 간격보다 먼저라 간격을 먹지 않는다. ALERT_SECRET 으로 대신하지 않는다)
  *   → 어드민 안의 간격(세션마다 10초에 한 번 — 429 HTML "n초 뒤 다시". 부르지도 않을 요청이 간격을 먹지 않게 계정 · 설정 뒤에 센다)
  *   → 알림 서버 POST /settings/test-send 한 번(기한 28초 · 다시 보내지 않는다).
  * 확인 값 · 비밀번호는 묻지 않는다(잘못 눌러도 잃는 것이 없다 — 알림 서버가 30초에 한 번으로 막는다).
@@ -11,7 +11,9 @@
  * 로그: 한 번에 한 줄 `alert-test-send:<결과> account=<계정>`(보냄은 뒤에 ` delivered=<성공 수>/<채널 수>`, 그 밖은 ` status=<n>`) — 채널의 사유 글 · 비밀값 · 알림 서버의 주소는 싣지 않는다.
  * 그 요청의 추적 ID 범위에서 돈다(⑬ T2g) — 로그 줄의 ID 자리와 알림 서버 호출의 `X-Request-Id` 가 그 값. */
 import "server-only";
-import { createAlertSettingsClient, type AlertTestSendOutcome, type AlertTestSendResult } from "@/features/alert-settings/lib/alert-settings-client";
+import {
+  ALERT_SETTINGS_SECRET_HEADER, ALERT_TEST_SEND_PATH, canBuildRequest, createAlertSettingsClient, type AlertTestSendOutcome, type AlertTestSendResult,
+} from "@/features/alert-settings/lib/alert-settings-client";
 import { isAllowedOrigin } from "@/features/auth/lib/origin";
 import { requireApiSession } from "@/features/auth/server/require-session";
 import { requestedByFor } from "@/features/deploy-redeploy/lib/redeploy-requester";
@@ -21,7 +23,7 @@ import { log } from "@/shared/lib/logger";
 import { inRequestScope } from "@/shared/lib/request-id";
 import { currentRequestId } from "@/shared/lib/request-scope";
 import { NO_STORE_HEADERS, errorResponse } from "@/shared/lib/responses";
-import { isHttpBaseUrl } from "@/shared/lib/upstream-fetch";
+import { isHttpBaseUrl, upstreamUrl } from "@/shared/lib/upstream-fetch";
 
 /** 세션마다 시험 발송 사이의 간격(알림 서버의 30초 제한과 따로). */
 export const ALERT_TEST_SEND_INTERVAL_MILLISECONDS = 10_000;
@@ -38,7 +40,7 @@ export interface TestSendInterval {
 }
 
 /** 세션마다 간격 하나. 차례 = 받은 시각 순(받을 때마다 맨 뒤로 옮긴다) → 앞에서부터 간격 밖인 것을 지운다(남는 것은 최근 간격 안에 받은 세션뿐).
- * 받은 시각이 지금보다 뒤면(시계가 뒤로 감) 낡은 값으로 보고 받는다 — 알림 서버의 시험 발송 간격(TestSend.withinInterval)과 같은 판정. */
+ * 받은 시각이 지금보다 뒤면(시계가 뒤로 감) 낡은 값으로 보고 받는다 — 알림 서버의 판정(마지막 시각이 간격보다 더 미래일 때만 낡은 값)보다 너그럽다 · 뒤에 알림 서버의 30초가 있다. */
 export function createTestSendInterval(intervalMilliseconds: number): TestSendInterval {
   const lastAcceptedBySession = new Map<string, number>();
   const within = (acceptedAt: number, now: number) => now >= acceptedAt && now - acceptedAt < intervalMilliseconds;
@@ -152,7 +154,8 @@ export async function alertTestSendResponse(request: Request): Promise<Response>
       return resultPage(422, "이 계정 이름으로는 시험 알림을 보낼 수 없습니다", "보낸 사람으로 남기는 이름(admin:계정)은 영문 · 숫자 · . _ - 만 받습니다. 계정 이름(ADMIN_USER)을 바꾼 뒤 다시 시도하세요.");
     }
     // 4 설정 — 설정용 비밀값만(ALERT_SECRET 으로 대신하지 않는다)
-    if (!isHttpBaseUrl(config.alertUrl) || config.alertSettingsSecret.length === 0) {
+    if (!isHttpBaseUrl(config.alertUrl) || config.alertSettingsSecret.length === 0
+      || !canBuildRequest(upstreamUrl(config.alertUrl, ALERT_TEST_SEND_PATH), { [ALERT_SETTINGS_SECRET_HEADER]: config.alertSettingsSecret })) {
       logOutcome(account, "not_configured");
       return notConfiguredPage();
     }

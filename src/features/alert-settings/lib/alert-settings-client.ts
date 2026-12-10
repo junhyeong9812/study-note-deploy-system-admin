@@ -88,7 +88,7 @@ function defaultTimeoutSignal(milliseconds: number): AbortSignal {
 }
 
 /** 이 주소 · 머리글로 요청을 만들 수 있는가 — 머리글 값의 글자 · 주소의 계정 정보는 fetch 가 보내기 전에 거절한다(그 예외를 "보냈을 수도"와 섞지 않게 미리 본다). */
-function canBuildRequest(url: string, headers: Record<string, string>): boolean {
+export function canBuildRequest(url: string, headers: Record<string, string>): boolean {
   try {
     new Request(url, { headers });
     return true;

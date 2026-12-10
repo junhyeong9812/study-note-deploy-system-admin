@@ -532,3 +532,37 @@ describe("요청을 만들 수 없는 설정 — '모름'이 아니라 '설정 �
     expect(otherCalls).toEqual([]);
   });
 });
+
+describe("요청을 만들 수 없는 설정은 어드민의 간격을 먹지 않는다 — 같은 설정으로 다시 눌러도 503(429 에 가려지지 않는다)", () => {
+  it("한글이 든 설정용 비밀값으로 두 번 → 둘 다 503 · 호출 0 · 로그 둘 다 not_configured", async () => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", "가짜-설정-비밀값-한글");
+    useSession();
+    expect((await post()).status).toBe(503);
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await post()).status).toBe(503);
+    expect(alert.requests).toHaveLength(0);
+    expect(testSendLines().map((line) => /:alert-test-send:(\w+)/.exec(line)?.[1])).toEqual(["not_configured", "not_configured"]);
+  });
+
+  it("계정 정보가 든 ALERT_URL 로 두 번 → 둘 다 503 · 호출 0", async () => {
+    const withCredentials = new URL(FAKE_ALERT_URL);
+    withCredentials.username = "fake-url-user";
+    withCredentials.password = "fake-url-pass";
+    vi.stubEnv("ALERT_URL", withCredentials.toString());
+    useSession();
+    expect((await post()).status).toBe(503);
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await post()).status).toBe(503);
+    expect(alert.requests).toHaveLength(0);
+  });
+
+  it("고친 뒤에는 곧바로 보낼 수 있다 — 막힌 요청이 간격을 남기지 않았다", async () => {
+    vi.stubEnv("ALERT_SETTINGS_SECRET", "가짜-설정-비밀값-한글");
+    useSession();
+    expect((await post()).status).toBe(503);
+    vi.stubEnv("ALERT_SETTINGS_SECRET", FAKE_ALERT_SETTINGS_SECRET);
+    vi.setSystemTime(Date.now() + 1_000);
+    expect((await post()).status).toBe(200);
+    expect(testSendCalls()).toHaveLength(1);
+  });
+});
