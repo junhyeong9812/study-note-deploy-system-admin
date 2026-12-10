@@ -29,3 +29,6 @@
 .rowActions summary { cursor: pointer; }
 .rowActions summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .nowrap { white-space: nowrap; }
+/* 좁은 화면에서는 이 두 표를 가로로 밀어 본다(.scroller 가 overflow-x:auto) — 주소가 글자마다 꺾이거나 되돌리기 칸이 잘리지 않게. 넓은 화면에서는 이 폭보다 넓어 모양이 같다. */
+.monitorTable { min-width: 48rem; }
+.revisionTable { min-width: 60rem; }

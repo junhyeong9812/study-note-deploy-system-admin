@@ -43,7 +43,7 @@ const EMERGENCY_REASONS: Record<string, string> = {
 type SectionKey = "monitors" | "channels" | "rules" | "test-send" | "monitor-add" | "revisions";
 
 /** 편집할 수 있는가 — 할 수 있으면 고를 수 있는 주소 설정, 아니면 까닭 한 줄. */
-type EditState = { ok: true; addressVariables: string[]; runningRevision: number | null } | { ok: false; reason: string };
+type EditState = { ok: true; addressVariables: string[]; runningRevision: number | null; latestRevision: number } | { ok: false; reason: string };
 
 const NO_REVISIONS = "판 기능을 쓸 수 없습니다";
 
@@ -59,7 +59,7 @@ function editStateOf(settings: AlertSettingsScreenData["settings"], revisions: A
       : `${NO_REVISIONS} — 판의 기록을 읽지 못했습니다(${revisions.message}).` };
   }
   if (state.addressVariables === null) return { ok: false, reason: `${NO_REVISIONS} — 알림 서버가 고를 수 있는 주소 설정을 주지 않았습니다.` };
-  return { ok: true, addressVariables: state.addressVariables, runningRevision: state.revision };
+  return { ok: true, addressVariables: state.addressVariables, runningRevision: state.revision, latestRevision: state.latestRevision };
 }
 
 function Section({ sectionKey, title, children }: { sectionKey: SectionKey; title: string; children: ReactNode }) {
@@ -129,7 +129,7 @@ function MonitorRowActions({ monitor, index, choices }: { monitor: AlertMonitor 
   return (
     <div className={styles.rowActions}>
       <details>
-        <summary>고치기</summary>
+        <summary aria-label={`${monitor.name} 고치기`}>고치기</summary>
         <form className={styles.form} method="post" action={MONITOR_EDIT_ACTION}>
           <input type="hidden" name="target" value={monitor.name} />
           <MonitorFields idPrefix={`alert-monitor-edit-${index}`} choices={choices} name={monitor.name}
@@ -139,7 +139,7 @@ function MonitorRowActions({ monitor, index, choices }: { monitor: AlertMonitor 
       </details>
       <form method="post" action={MONITOR_REMOVE_ACTION}>
         <input type="hidden" name="target" value={monitor.name} />
-        <button type="submit">빼기</button>
+        <button type="submit" aria-label={`${monitor.name} 빼기`}>빼기</button>
       </form>
     </div>
   );
@@ -150,7 +150,7 @@ function MonitorsBody({ monitors, edit }: { monitors: AlertMonitor[] | null; edi
   if (monitors.length === 0) return <p className={parts.empty}>감시 대상이 없습니다.</p>;
   return (
     <div className={styles.scroller}>
-      <table className={styles.table}>
+      <table className={`${styles.table} ${styles.monitorTable}`}>
         <thead>
           <tr>
             <th scope="col">이름</th><th scope="col">주소(가린 꼴)</th><th scope="col">정상의 기준</th>
@@ -203,9 +203,10 @@ function MonitorAddBody({ edit }: { edit: EditState }) {
   );
 }
 
-function namesOr(summary: AlertRevisionSummary, pick: (summary: NonNullable<AlertRevisionSummary["summary"]>) => string[]): ReactNode {
+function namesOr(summary: AlertRevisionSummary, pick: (summary: Exclude<AlertRevisionSummary["summary"], null | "uncountable">) => string[]): ReactNode {
   if (!summary.readable) return <span className={styles.unknown}>읽을 수 없음</span>;
   if (summary.summary === null) return <Unknown />;
+  if (summary.summary === "uncountable") return <span className={styles.unknown}>앞 판을 읽을 수 없어 셀 수 없음</span>;
   const names = pick(summary.summary);
   return names.length === 0 ? "—" : names.join(", ");
 }
@@ -218,13 +219,22 @@ function appliedText(applied: boolean | null): ReactNode {
 function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData["revisions"]; edit: EditState }) {
   if (revisions === null || !revisions.ok) return <p className={styles.unknown}>{edit.ok ? NO_REVISIONS : edit.reason}</p>;
   if (revisions.value.length === 0) return <p className={parts.empty}>판이 없습니다.</p>;
-  const canRestore = (summary: AlertRevisionSummary) => edit.ok && summary.readable && summary.id !== edit.runningRevision;
+  /** 되돌리기 단추가 없는 까닭(있으면 null) — 도는 판 · 저장된 최신 판(되돌려도 바뀐 것이 없다) · 읽을 수 없는 판. 편집을 못 하면 "—". */
+  const noRestoreReason = (summary: AlertRevisionSummary): string | null => {
+    if (!edit.ok) return "—";
+    const reasons = [
+      ...(summary.id === edit.runningRevision ? ["도는 판"] : []),
+      ...(summary.id === edit.latestRevision ? ["최신 판"] : []),
+      ...(summary.readable ? [] : ["읽을 수 없음"]),
+    ];
+    return reasons.length === 0 ? null : reasons.join(" · ");
+  };
   return (
     <>
       <p className={styles.note}>최근 50개. 되돌리기는 그 판의 목록으로 새 판을 만들어 다음 감시 바퀴에 적용합니다(확인 화면에서 비밀번호를 다시 묻습니다).</p>
       {!edit.ok && <p className={styles.unknown}>{edit.reason}</p>}
       <div className={styles.scroller}>
-        <table className={styles.table}>
+        <table className={`${styles.table} ${styles.revisionTable}`}>
           <thead>
             <tr>
               <th scope="col">판</th><th scope="col">시각</th><th scope="col">누가</th><th scope="col">대상 수</th>
@@ -243,14 +253,14 @@ function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData
                 <td>{namesOr(summary, (difference) => difference.changed)}</td>
                 <td>{appliedText(summary.applied)}</td>
                 <td className={styles.nowrap}>
-                  {canRestore(summary)
+                  {noRestoreReason(summary) === null
                     ? (
                       <form method="post" action={REVISION_RESTORE_ACTION}>
                         <input type="hidden" name="revision" value={String(summary.id)} />
-                        <button type="submit">이 판으로 되돌리기</button>
+                        <button type="submit" aria-label={`판 ${summary.id} 로 되돌리기`}>이 판으로 되돌리기</button>
                       </form>
                     )
-                    : "—"}
+                    : <span className={styles.unknown}>{noRestoreReason(summary)}</span>}
                 </td>
               </tr>
             ))}
