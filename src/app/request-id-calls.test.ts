@@ -729,4 +729,33 @@ describe("알림 설정 — 들어온 ID 를 꼴만 보고 받고, 알림 서버
       expect(JSON.parse(String(recorder.calls[0].body))).toEqual({ requested_by: `admin:${FAKE_ADMIN_ID}` });
     });
   }
+  // ---- 감시 대상 편집(명세 ⑦ A3) — 네 쓰기 경로(첫 걸음): 알림 서버 호출마다 그 요청의 값 하나 · 결과 줄 alert-monitor: 의 ID 자리가 그 값 ----
+  const MONITOR_CHANGE_ROUTES: [string, () => Promise<unknown>, string][] = [
+    ["/api/alert-settings/monitors/add", () => import("@/app/api/alert-settings/monitors/add/route"), "name=llm-new&address_variable=MONITOR_LLM_URL&path=%2Fv1%2Fhealth&expect=status"],
+    ["/api/alert-settings/monitors/edit", () => import("@/app/api/alert-settings/monitors/edit/route"), "target=front&address_variable=MONITOR_FRONT_URL&path=%2Fready&expect=status"],
+    ["/api/alert-settings/monitors/remove", () => import("@/app/api/alert-settings/monitors/remove/route"), "target=front"],
+    ["/api/alert-settings/revisions/restore", () => import("@/app/api/alert-settings/revisions/restore/route"), "revision=2"],
+  ];
+  for (const [path, load, body] of MONITOR_CHANGE_ROUTES) {
+    for (const incoming of GIVEN_AND_NEW) {
+      it(`POST ${path} · ${incoming.label} — 알림 서버 호출과 결과 줄 alert-monitor: 의 ID 자리가 그 요청의 값`, async () => {
+        const route = (await load()) as { POST: (request: Request) => Promise<Response> };
+        const requestHeaders = incoming.headers();
+        await inRequest(requestHeaders, () => route.POST(formRequest(path, requestHeaders, body)));
+        expect(recorder.calls.length, `${path} — 나간 호출이 없다(빈 검사)`).toBeGreaterThan(0);
+        const id = recorder.calls[0].headers.get("x-request-id");
+        if (incoming.expected !== null) expect(id).toBe(incoming.expected);
+        else expect(id).toMatch(NEW_ID);
+        for (const call of recorder.calls) {
+          expect(call.url.origin).toBe(new URL(FAKE_ALERT_URL).origin);
+          expect(call.headers.get("x-request-id"), `${call.url.pathname} — 정확히 하나 · 그 요청의 값`).toBe(id);
+          expect(call.headers.get("x-caller-service")).toBe("admin");
+          if (call.url.pathname.startsWith("/settings")) expect(call.headers.get("x-alert-settings-secret")).toBe(FAKE_ALERT_SETTINGS_SECRET_VALUE);
+        }
+        const lines = consoleLines.filter((line) => line.includes(":alert-monitor:"));
+        expect(lines).toHaveLength(1);
+        for (const line of consoleLines) expect(lineId(line), `${path} — 로그 줄의 ID 자리: ${line}`).toBe(id);
+      });
+    }
+  }
 });

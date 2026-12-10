@@ -19,3 +19,19 @@
 .table thead th { color: var(--muted); font-weight: 600; }
 .address { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
 .submit { align-self: flex-start; }
+
+/* 편집(A3) — 간격 · 글자 크기는 위와 같은 토큰만 쓴다 */
+.meta { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
+.form { display: flex; flex-direction: column; gap: var(--space-3); }
+.fields { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); }
+.field { display: flex; flex-direction: column; gap: var(--space-1); font-size: var(--text-sm); min-width: 0; }
+.rowActions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); }
+.rowActions summary { cursor: pointer; }
+.rowActions summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.nowrap { white-space: nowrap; }
+/* 좁은 화면에서는 이 두 표를 가로로 밀어 본다(.scroller 가 overflow-x:auto) — 주소가 글자마다 꺾이거나 되돌리기 칸이 잘리지 않게. 넓은 화면에서는 이 폭보다 넓어 모양이 같다. */
+.monitorTable { min-width: 48rem; }
+.revisionTable { min-width: 60rem; }
+/* 위험한 단추(빼기 · 되돌리기) — 실패 색 토큰으로 테두리와 글자(배경은 --bg). 글은 그대로라 색만으로 말하지 않는다. */
+.danger { color: var(--danger); border: 1px solid var(--danger); background: var(--bg); border-radius: var(--radius-sm); font-weight: 600; }
+.danger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
