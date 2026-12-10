@@ -107,6 +107,8 @@ export interface FakeAlertMonitorServer {
   probeRetryAfterSeconds: number | null;
   /** GET /monitors 에서 DOWN 인 이름 */
   downNames: string[];
+  /** DOWN 인 대상의 down_since(알림 서버가 주는 UTC ISO) */
+  downSince: string;
   /** GET /settings 의 data 에 덮어 얹는 칸 */
   settingsExtra: Record<string, unknown>;
   /** "METHOD /경로" → 답(정상 처리 대신 — 인증 검사도 건너뛴다). */
@@ -132,6 +134,7 @@ export function createFakeAlertMonitorServer(): FakeAlertMonitorServer {
     probeResult: { healthy: true, reason: null },
     probeRetryAfterSeconds: null,
     downNames: [],
+    downSince: "2026-12-10T05:40:00Z",
     settingsExtra: {},
     override: {},
     requests: [],
@@ -291,7 +294,7 @@ export function createFakeAlertMonitorServer(): FakeAlertMonitorServer {
       const names = (running?.monitors ?? []).map((line) => line.name);
       return jsonBody({ success: true, data: {
         monitors: names.map((name) => (server.downNames.includes(name)
-          ? { name, status: "DOWN", down_since: "2026-12-10T04:00:00Z", reason: "status 503" }
+          ? { name, status: "DOWN", down_since: server.downSince, reason: "status 503" }
           : { name, status: "UP", down_since: "", reason: "" })),
         last_round_at: "2026-12-10T04:30:00Z", undelivered: 0,
       } });

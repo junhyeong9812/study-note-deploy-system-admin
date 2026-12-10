@@ -160,7 +160,8 @@ async function expectPage(response: Response, status: number): Promise<string> {
   expect(response.headers.get("content-type") ?? "").toContain("text/html");
   expect(response.headers.get("cache-control") ?? "").toContain("no-store");
   expect(html).not.toMatch(/<script/i);
-  expect(html).toMatch(/<a[^>]*href="\/alert-settings"[^>]*>\s*알림 설정으로 돌아가기\s*<\/a>/);
+  // 그사이 바뀜(409)의 링크는 "알림 설정으로 돌아가 다시 보기" 하나 — 리뷰 뒤에 더한 계약. 그 밖의 갈래는 "알림 설정으로 돌아가기"
+  expect(html).toMatch(/<a[^>]*href="\/alert-settings"[^>]*>\s*알림 설정으로 돌아가(기| 다시 보기)\s*<\/a>/);
   expectNoForbiddenText(html, ALERT_SETTINGS_FORBIDDEN_IN_RESULTS);
   for (const word of [FAKE_PASSWORD, WRONG_PASSWORD, FAKE_SIGNING_KEY]) expect(html).not.toContain(word);
   expect(response.headers.get("set-cookie")).toBeNull();
@@ -795,17 +796,16 @@ describe("빼기 · 되돌리기의 둘째 걸음 — 비밀번호가 맞아야 
     expect(alert.revisions.at(-1)).toMatchObject({ id: 4, monitors: [BACKEND_LINE, BACKEND_DEPS_LINE, monitorLine("front", "MONITOR_FRONT_URL", "/", "status")] });
   });
 
-  it("마지막 하나는 뺄 수 없다 — 판에 대상이 하나뿐이면 결국 422 '마지막 하나는 뺄 수 없습니다' · 새 판 없음", async () => {
+  it("마지막 하나는 뺄 수 없다 — 판에 대상이 하나뿐이면 첫 걸음에서 422 '감시 대상은 1 ~ 40개여야 합니다' · 비밀번호 칸 없음 · 로그인 흐름 · 쓰기 0", async () => {
     alert.revisions = [{ id: 1, created_at: "2026-12-10T00:00:00Z", created_by: "seed", monitors: [BACKEND_LINE], applied: true }];
     alert.runningRevision = 1;
     useSession();
-    let response = await post("remove", { target: "backend" });
-    if (response.status === 200) {
-      const hidden = formOf(await response.text())!.hidden;
-      response = await post("remove", { ...hidden, password: FAKE_PASSWORD });
-    }
-    const html = await expectPage(response, 422);
-    expect(textOf(html)).toContain("마지막 하나는 뺄 수 없습니다");
+    const html = await expectPage(await post("remove", { target: "backend", password: FAKE_PASSWORD }), 422);
+    expect(textOf(html)).toContain("감시 대상은 1 ~ 40개여야 합니다");
+    expect(textOf(html)).not.toContain("마지막 하나는 뺄 수 없습니다");
+    expect(html).not.toMatch(/type="password"/);
+    expect(attemptCalls()).toHaveLength(0);
+    expect(alert.writes()).toHaveLength(0);
     expect(alert.revisions).toHaveLength(1);
   });
 });
@@ -813,7 +813,7 @@ describe("빼기 · 되돌리기의 둘째 걸음 — 비밀번호가 맞아야 
 // ---------------------------------------------------------------- 결과의 갈래
 
 describe("결과 화면의 갈래 — 알림 서버의 답을 사람의 말로 · 쓰기는 한 번(다시 보내지 않는다)", () => {
-  it("그사이 바뀜(두 걸음 사이에 다른 판이 생김 — 알림 서버의 409) → 409 '그사이 바뀌었습니다' · '아무것도 쓰지 않았습니다' · '다시 보기' 링크 · 새 판은 남이 쓴 것뿐", async () => {
+  it("그사이 바뀜(두 걸음 사이에 다른 판이 생김 — 알림 서버의 409) → 409 '그사이 바뀌었습니다' · '아무것도 쓰지 않았습니다' · /alert-settings 링크는 하나('알림 설정으로 돌아가 다시 보기') · 새 판은 남이 쓴 것뿐", async () => {
     useSession();
     const hidden = await confirmationStep("add");
     alert.addRevision([BACKEND_LINE, FRONT_LINE]);
@@ -821,7 +821,9 @@ describe("결과 화면의 갈래 — 알림 서버의 답을 사람의 말로 �
     const text = textOf(html);
     expect(text).toContain("그사이 바뀌었습니다");
     expect(text).toContain("아무것도 쓰지 않았습니다");
-    expect(html).toMatch(/<a[^>]*href="\/alert-settings"[^>]*>\s*다시 보기\s*<\/a>/);
+    // 리뷰 뒤에 더한 계약 — 같은 곳으로 가는 링크는 하나("알림 설정으로 돌아가 다시 보기")
+    expect(html).toMatch(/<a[^>]*href="\/alert-settings"[^>]*>\s*알림 설정으로 돌아가 다시 보기\s*<\/a>/);
+    expect([...html.matchAll(/href="\/alert-settings"/g)]).toHaveLength(1);
     expect(alert.revisions.map((revision) => revision.id)).toEqual([1, 2, 3, 4]);
     expect(alert.revisions.at(-1)!.monitors).toEqual([BACKEND_LINE, FRONT_LINE]);
   });
@@ -841,7 +843,8 @@ describe("결과 화면의 갈래 — 알림 서버의 답을 사람의 말로 �
     ["unknown_address_variable", { index: 3, field: "address_variable", code: "unknown_address_variable" }, "알림 서버에 없는 주소 설정입니다", "주소 설정"],
     ["invalid_path", { index: 3, field: "path", code: "invalid_path" }, "경로의 꼴이 맞지 않습니다", "경로"],
     ["invalid_expect", { index: 3, field: "expect", code: "invalid_expect" }, "정상의 기준이 맞지 않습니다", "정상의 기준"],
-    ["invalid_count", { index: null, field: "monitors", code: "invalid_count" }, "마지막 하나는 뺄 수 없습니다", null],
+    // 리뷰 뒤에 더한 계약 — 동작을 가리지 않는 문구(옛 문구 "마지막 하나는 뺄 수 없습니다"는 더하기에 맞지 않아 바뀌었다)
+    ["invalid_count", { index: null, field: "monitors", code: "invalid_count" }, "감시 대상은 1 ~ 40개여야 합니다", null],
     ["unreadable_revision", { index: null, field: "monitors", code: "unreadable_revision" }, "읽을 수 없는 판으로는 되돌릴 수 없습니다", null],
   ];
   for (const [code, error, message, fieldLabel] of validationCases) {
@@ -885,17 +888,15 @@ describe("결과 화면의 갈래 — 알림 서버의 답을 사람의 말로 �
     expect(textOf(html)).toContain("읽을 수 없는 판으로는 되돌릴 수 없습니다");
   });
 
-  it("바뀐 것 없음(지금 판과 같은 목록으로 되돌림 — 첫 걸음에서 알아도 · 알림 서버의 422 no_change 로 알아도) → 결국 422 '바뀐 것이 없습니다' · 새 판 없음", async () => {
+  it("바뀐 것 없음(저장된 최신과 같은 목록으로 되돌림) → 첫 걸음에서 422 '바뀐 것이 없습니다' · 비밀번호 칸 없음 · 로그인 흐름 · 쓰기 0", async () => {
     useSession();
-    // 판 3 의 목록으로 되돌리면 저장된 최신(3)과 같다 — 도는 판이 2 라 화면은 되돌리기 단추를 그린다
+    // 판 3 의 목록으로 되돌리면 저장된 최신(3)과 같다
     alert.runningRevision = 2;
-    let response = await post("restore", { revision: "3" });
-    if (response.status === 200) {
-      const hidden = formOf(await response.text())!.hidden;
-      response = await post("restore", { ...hidden, password: FAKE_PASSWORD });
-    }
-    const html = await expectPage(response, 422);
+    const html = await expectPage(await post("restore", { revision: "3", password: FAKE_PASSWORD }), 422);
     expect(textOf(html)).toContain("바뀐 것이 없습니다");
+    expect(html).not.toMatch(/type="password"/);
+    expect(attemptCalls()).toHaveLength(0);
+    expect(alert.writes()).toHaveLength(0);
     expect(alert.revisions).toHaveLength(3);
   });
 
@@ -1102,5 +1103,185 @@ describe("쓰는 목록의 줄은 칸 넷만 — name · address_variable · pat
     await confirmedChange(action);
     const body = alert.writes()[0].body as { monitors: FakeMonitorLine[] };
     for (const line of body.monitors) expect(Object.keys(line).sort()).toEqual(["address_variable", "expect", "name", "path"]);
+  });
+});
+
+// ================================================================ 리뷰 뒤에 더한 계약(명세 「A3 — 리뷰 뒤에 더한 계약」 12-10 15:38)
+
+const CLOSING_WORDS = "진행 중인 장애가 감시에서 뺌으로 닫힙니다";
+
+/** 그 글을 품은 줄(p · li)마다의 글 — 장애 문구가 대상마다 한 줄인지 센다. */
+function linesWith(html: string, words: string): string[] {
+  return [...html.matchAll(/<(p|li)[^>]*>([\s\S]*?)<\/\1>/g)].map((match) => textOf(match[2]).trim()).filter((line) => line.includes(words));
+}
+
+describe("되돌리기의 확인 화면 — 그 판으로 가면 빠지는 대상 가운데 지금 장애인 것마다 장애 문구 · 상태를 못 읽어도 되돌리기는 계속", () => {
+  beforeEach(() => {
+    // 판 1 = backend 하나뿐 — 판 1 로 되돌리면 지금(판 3)의 backend-deps · front 가 빠진다
+    alert.revisions[0].monitors = [BACKEND_LINE];
+  });
+
+  it("빠지는 front 가 장애 · 남는 backend 도 장애 · 빠지는 backend-deps 는 정상 → 장애 문구는 front 의 한 줄뿐 · GET /monitors 한 번", async () => {
+    alert.downNames = ["front", "backend"];
+    useSession();
+    const html = await expectPage(await post("restore", { revision: "1" }), 200);
+    const lines = linesWith(html, CLOSING_WORDS);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("front");
+    expect(lines[0]).not.toContain("backend");
+    expect(alert.calls("GET", "/monitors")).toHaveLength(1);
+    expect(formOf(html)!.passwordInput).not.toBeNull();
+  });
+
+  it("빠지는 둘이 모두 장애 → 대상마다 한 줄(front · backend-deps)", async () => {
+    alert.downNames = ["front", "backend-deps"];
+    useSession();
+    const lines = linesWith(await expectPage(await post("restore", { revision: "1" }), 200), CLOSING_WORDS);
+    expect(lines).toHaveLength(2);
+    expect(lines.some((line) => line.includes("front"))).toBe(true);
+    expect(lines.some((line) => line.includes("backend-deps"))).toBe(true);
+  });
+
+  it("빠지는 대상이 모두 정상이면 장애 문구가 없다", async () => {
+    alert.downNames = ["backend"];
+    useSession();
+    expect(linesWith(await expectPage(await post("restore", { revision: "1" }), 200), CLOSING_WORDS)).toEqual([]);
+  });
+
+  it("상태를 읽지 못하면(GET /monitors 503) '지금 상태를 읽지 못했습니다' 한 줄 · 되돌리기는 막지 않는다(확인 값 · 비밀번호 칸) · GET /monitors 한 번", async () => {
+    alert.override["GET /monitors"] = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
+    useSession();
+    const html = await expectPage(await post("restore", { revision: "1" }), 200);
+    expect(linesWith(html, "지금 상태를 읽지 못했습니다")).toHaveLength(1);
+    expect(formOf(html)!.hidden.confirmation).toMatch(/^am1\./);
+    expect(formOf(html)!.passwordInput).not.toBeNull();
+    expect(alert.calls("GET", "/monitors")).toHaveLength(1);
+  });
+
+  it("장애가 시작된 시각은 한국 시각 표기(2026-12-10T05:40:00Z → 2026-12-10 14:40:00) · UTC ISO 가 화면에 없다", async () => {
+    alert.downNames = ["front"];
+    useSession();
+    const html = await expectPage(await post("restore", { revision: "1" }), 200);
+    expect(linesWith(html, CLOSING_WORDS)).toHaveLength(1);
+    expect(linesWith(html, CLOSING_WORDS)[0]).toContain("2026-12-10 14:40:00");
+    expect(html).not.toContain("T05:40:00Z");
+  });
+
+  it("견주는 기준은 '저장된 최신(판 3)' — '지금(판 3)'이라 부르지 않는다", async () => {
+    useSession();
+    const text = textOf(await expectPage(await post("restore", { revision: "1" }), 200));
+    expect(text).toContain("저장된 최신(판 3)");
+    expect(text).not.toContain("지금(판 3)");
+  });
+});
+
+describe("빼기의 확인 화면 — 상태 읽기 실패 · 적용 전 대상 · 시작 시각(테스트의 빈 곳)", () => {
+  it("상태를 읽지 못해도(GET /monitors 503) 확인 화면 200 · '지금 상태를 읽지 못했습니다' 한 줄 · 비밀번호 칸", async () => {
+    alert.override["GET /monitors"] = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
+    useSession();
+    const html = await expectPage(await post("remove", FIRST_FIELDS.remove), 200);
+    expect(linesWith(html, "지금 상태를 읽지 못했습니다")).toHaveLength(1);
+    expect(formOf(html)!.passwordInput).not.toBeNull();
+    expect(alert.writes()).toHaveLength(0);
+  });
+
+  it("빼는 대상이 도는 판에 없으면(저장됐지만 적용 전) '아직 적용 전이라 상태가 없습니다' 한 줄 · 장애 문구 없음", async () => {
+    alert.addRevision([BACKEND_LINE, BACKEND_DEPS_LINE, FRONT_LINE, monitorLine("docs", "MONITOR_FRONT_URL", "/docs")]);
+    useSession();
+    const html = await expectPage(await post("remove", { target: "docs" }), 200);
+    expect(linesWith(html, "아직 적용 전이라 상태가 없습니다")).toHaveLength(1);
+    expect(html).not.toContain(CLOSING_WORDS);
+  });
+
+  it("도는 판에 있는 대상에는 '아직 적용 전' 줄이 없다", async () => {
+    useSession();
+    expect(await expectPage(await post("remove", FIRST_FIELDS.remove), 200)).not.toContain("아직 적용 전이라 상태가 없습니다");
+  });
+
+  it("장애 문구의 시작 시각은 한국 시각(2026-12-10 14:40:00) · UTC ISO 가 없다", async () => {
+    alert.downNames = ["front"];
+    useSession();
+    const html = await expectPage(await post("remove", FIRST_FIELDS.remove), 200);
+    expect(linesWith(html, CLOSING_WORDS)).toHaveLength(1);
+    expect(linesWith(html, CLOSING_WORDS)[0]).toContain("2026-12-10 14:40:00");
+    expect(html).not.toContain("T05:40:00Z");
+  });
+});
+
+describe("목록 수의 검사 실패 — 동작을 가리지 않는 문구 '감시 대상은 1 ~ 40개여야 합니다'", () => {
+  it("더하기의 41번째 → 422 '감시 대상은 1 ~ 40개여야 합니다' · '마지막 하나'라는 말이 없다 · 새 판 없음", async () => {
+    const forty = Array.from({ length: 40 }, (_unused, index) => monitorLine(`m-${index}`, "MONITOR_BACKEND_URL", `/h${index}`));
+    alert.revisions = [{ id: 1, created_at: "2026-12-10T00:00:00Z", created_by: "seed", monitors: forty, applied: true }];
+    alert.runningRevision = 1;
+    useSession();
+    let response = await post("add", FIRST_FIELDS.add);
+    if (response.status === 200) response = await post("add", formOf(await response.text())!.hidden);
+    const text = textOf(await expectPage(response, 422));
+    expect(text).toContain("감시 대상은 1 ~ 40개여야 합니다");
+    expect(text).not.toContain("마지막 하나");
+    expect(alert.revisions).toHaveLength(1);
+  });
+});
+
+describe("로그 — 첫 걸음의 낱말(빼기 · 되돌리기) · 고치기의 새 이름", () => {
+  it.each([["remove", "target=front"], ["restore", "action=restore"]] as const)("%s 첫 걸음 → 한 줄 ':alert-monitor:confirmation_required' · %s", async (action, piece) => {
+    useSession();
+    await confirmationStep(action);
+    const lines = monitorLines();
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/:alert-monitor:confirmation_required\b/);
+    expect(lines[0]).toContain(`action=${action}`);
+    expect(lines[0]).toContain(piece);
+  });
+
+  // 고치기로 이름을 바꾸는 것은 지금은 허용이라 그 사례로 본다 — 이름 변경에 대한 사용자의 답에 따라 뒤에 바뀔 수 있다
+  it("고치기로 이름을 바꾸면 saved 줄에 옛 이름(target=backend-deps)과 새 이름(name=deps)이 함께 · 이름이 그대로면 name= 이 없다", async () => {
+    useSession();
+    const fields = { target: "backend-deps", name: "deps", address_variable: "MONITOR_BACKEND_URL", path: "/api/health/dependencies", expect: "components" };
+    const hidden = await confirmationStep("edit", fields);
+    consoleLines.length = 0;
+    await post("edit", hidden);
+    const [renamed] = monitorLines();
+    expect(renamed).toMatch(/:alert-monitor:saved\b/);
+    expect(renamed).toContain("target=backend-deps");
+    expect(renamed).toContain("name=deps");
+    const sameName = await confirmationStep("edit", { ...FIRST_FIELDS.edit, path: "/live" });
+    consoleLines.length = 0;
+    await post("edit", sameName);
+    expect(monitorLines()[0]).toMatch(/:alert-monitor:saved\b/);
+    expect(monitorLines()[0]).not.toContain(" name=");
+  });
+});
+
+describe("고치기의 첫 걸음 — 이름 겹침 · 바뀐 것 없음은 probe 전에 422(테스트의 빈 곳)", () => {
+  it("다른 줄과 이름이 겹치면(front → backend) 첫 걸음 422 '같은 이름의 감시 대상이 이미 있습니다' · probe 0 · 쓰기 0", async () => {
+    useSession();
+    const html = await expectPage(await post("edit", { ...FIRST_FIELDS.edit, name: "backend" }), 422);
+    expect(textOf(html)).toContain("같은 이름의 감시 대상이 이미 있습니다");
+    expect(alert.probes()).toHaveLength(0);
+    expect(alert.writes()).toHaveLength(0);
+  });
+
+  it("지금 값과 같으면(front · MONITOR_FRONT_URL · /healthz · status) 첫 걸음 422 '바뀐 것이 없습니다' · 확인 화면 없음 · 쓰기 0", async () => {
+    useSession();
+    const html = await expectPage(await post("edit", { target: "front", name: "front", address_variable: "MONITOR_FRONT_URL", path: "/healthz", expect: "status" }), 422);
+    expect(textOf(html)).toContain("바뀐 것이 없습니다");
+    expect(html).not.toMatch(/<form/i);
+    expect(alert.writes()).toHaveLength(0);
+  });
+});
+
+describe("기한 신호 — 알림 서버를 부르는 모든 호출에 AbortSignal 이 실제로 넘어간다(테스트의 빈 곳)", () => {
+  it("GET /settings · GET /settings/revisions/N · probe · POST /settings/revisions · POST …/restore · GET /monitors — 호출마다 init.signal 이 AbortSignal", async () => {
+    alert.downNames = ["front"];
+    useSession();
+    await confirmedChange("add");
+    await confirmedChange("remove", { target: "backend-deps" });
+    await confirmedChange("restore", { revision: "1" });
+    const seen = new Set(alert.requests.map((request) => `${request.method} ${request.path.replace(/\/\d+(?=\/|$)/, "/N")}`));
+    for (const route of ["GET /settings", "GET /settings/revisions/N", "POST /settings/monitors/probe", "POST /settings/revisions", "POST /settings/revisions/N/restore", "GET /monitors"]) {
+      expect(seen, route).toContain(route);
+    }
+    for (const request of alert.requests) expect(request.init.signal, `${request.method} ${request.path}`).toBeInstanceOf(AbortSignal);
   });
 });

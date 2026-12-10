@@ -360,3 +360,123 @@ describe("읽기만 · 머리글 · 기한 · 새지 않음", () => {
     expect(textOf(rows.front)).toContain(`\${${FRONT_LINE.address_variable}}${FRONT_LINE.path}`);
   });
 });
+
+// ================================================================ 리뷰 뒤에 더한 계약(명세 「A3 — 리뷰 뒤에 더한 계약」 12-10 15:38)
+
+/** 줄의 마지막 칸(되돌리기 칸)의 글. */
+function lastCellText(row: string): string {
+  const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)];
+  return textOf(cells.at(-1)?.[1] ?? "").trim();
+}
+
+function ariaLabels(fragment: string, tag: "button" | "summary"): string[] {
+  return [...fragment.matchAll(new RegExp(`<${tag}[^>]*aria-label="([^"]*)"`, "g"))].map((match) => match[1]);
+}
+
+describe("되돌리기 단추 — 도는 판과 저장된 최신 판에는 없고 그 칸에 까닭", () => {
+  it("도는 판 3 · 최신 판 4(적용 전) → 판 4 · 판 3 에는 폼이 없고 칸에 '최신 판' · '도는 판' · 판 2 · 판 1 에는 폼", async () => {
+    alert.addRevision([BACKEND_LINE, BACKEND_DEPS_LINE]);
+    const rows = rowHtml(section(await render(), "revisions"));
+    expect(forms(rows["판 4"])).toEqual([]);
+    expect(lastCellText(rows["판 4"])).toContain("최신 판");
+    expect(forms(rows["판 3"])).toEqual([]);
+    expect(lastCellText(rows["판 3"])).toContain("도는 판");
+    expect(forms(rows["판 2"])).toHaveLength(1);
+    expect(forms(rows["판 1"])).toHaveLength(1);
+  });
+
+  it("도는 판 = 최신 판(3)이면 한 줄에 까닭 — '도는 판' · '최신 판' 가운데 하나 이상 · '—' 만이 아니다", async () => {
+    const rows = rowHtml(section(await render(), "revisions"));
+    expect(forms(rows["판 3"])).toEqual([]);
+    expect(lastCellText(rows["판 3"])).toMatch(/도는 판|최신 판/);
+  });
+
+  it("읽을 수 없는 판의 되돌리기 칸 → '읽을 수 없음'", async () => {
+    alert.revisions[0].monitors = null;
+    const rows = rowHtml(section(await render(), "revisions"));
+    expect(forms(rows["판 1"])).toEqual([]);
+    expect(lastCellText(rows["판 1"])).toContain("읽을 수 없음");
+  });
+});
+
+describe("판의 기록 — 앞 판을 읽을 수 없어 차이를 세지 못한 판은 '앞 판을 읽을 수 없어 셀 수 없음'", () => {
+  it("판 1 이 읽을 수 없는 판 → 판 2 의 더함 · 뺌 · 고침 칸은 '앞 판을 읽을 수 없어 셀 수 없음' · '알 수 없음'이 아니다", async () => {
+    alert.revisions[0].monitors = null;
+    const row = textOf(rowHtml(section(await render(), "revisions"))["판 2"]);
+    expect(row).toContain("앞 판을 읽을 수 없어 셀 수 없음");
+    expect(row).not.toContain("알 수 없음");
+  });
+
+  it("알림 서버가 준 차이의 꼴이 맞지 않을 때만 '알 수 없음' — '셀 수 없음'이 아니다", async () => {
+    alert.override["GET /settings/revisions"] = () => jsonBody({ success: true, data: { revisions: [
+      { id: 3, created_at: "2026-12-10T02:00:00Z", created_by: "admin·fake-admin-id-zq", monitor_count: 3, applied: true, readable: true, summary: { added: "front", removed: 7, changed: null } },
+      { id: 2, created_at: "2026-12-10T01:00:00Z", created_by: "admin·fake-admin-id-zq", monitor_count: 3, applied: true, readable: true, summary: { added: ["front"], removed: ["llm"], changed: [] } },
+    ] } });
+    const row = textOf(rowHtml(section(await render(), "revisions"))["판 3"]);
+    expect(row).toContain("알 수 없음");
+    expect(row).not.toContain("셀 수 없음");
+  });
+});
+
+describe("줄마다 단추의 이름(aria-label)에 대상이 든다 — 보이는 글은 그대로", () => {
+  it("빼기 단추 aria-label '<이름> 빼기' · 접힌 고치기 aria-label '<이름> 고치기' · 줄마다 다르다 · 보이는 글은 '빼기' 그대로", async () => {
+    const monitors = section(await render(), "monitors");
+    const rows = rowHtml(monitors);
+    for (const name of ["backend", "backend-deps", "front"]) {
+      expect(ariaLabels(rows[name], "button")).toContain(`${name} 빼기`);
+      expect(ariaLabels(rows[name], "summary")).toContain(`${name} 고치기`);
+      expect(forms(rows[name]).find((form) => form.action === REMOVE_ACTION)!.button).toBe("빼기");
+    }
+    const removeLabels = ariaLabels(monitors, "button").filter((label) => label.endsWith(" 빼기"));
+    expect(new Set(removeLabels).size).toBe(3);
+  });
+
+  it("되돌리기 단추 aria-label '판 N 로 되돌리기' · 판마다 다르다 · 보이는 글은 '이 판으로 되돌리기'", async () => {
+    const rows = rowHtml(section(await render(), "revisions"));
+    expect(ariaLabels(rows["판 2"], "button")).toEqual(["판 2 로 되돌리기"]);
+    expect(ariaLabels(rows["판 1"], "button")).toEqual(["판 1 로 되돌리기"]);
+    expect(forms(rows["판 1"])[0].button).toBe("이 판으로 되돌리기");
+  });
+});
+
+describe("고치기 폼의 처음 값 — 그 줄의 지금 값(테스트의 빈 곳)", () => {
+  function editForm(row: string): string {
+    return /<form[^>]*action="\/api\/alert-settings\/monitors\/edit"[^>]*>([\s\S]*?)<\/form>/.exec(row)?.[1] ?? "";
+  }
+  function inputValue(form: string, name: string): string | null {
+    const input = new RegExp(`<input[^>]*name="${name}"[^>]*>`).exec(form)?.[0];
+    return input === undefined ? null : (/value="([^"]*)"/.exec(input)?.[1] ?? null);
+  }
+  function selectedOption(form: string, name: string): string[] {
+    const select = new RegExp(`<select[^>]*name="${name}"[^>]*>([\\s\\S]*?)</select>`).exec(form)?.[1] ?? "";
+    return [...select.matchAll(/<option([^>]*)>/g)].filter((option) => /\bselected\b/.test(option[1])).map((option) => /value="([^"]*)"/.exec(option[1])?.[1] ?? "");
+  }
+
+  it.each([
+    ["front", "/healthz", "MONITOR_FRONT_URL", "status"],
+    ["backend-deps", "/api/health/dependencies", "MONITOR_BACKEND_URL", "components"],
+  ])("%s → 이름 %s · 경로 %s · 주소 설정 %s · 기준 %s 이 미리 채워진다", async (name, path, addressVariable, expect_) => {
+    const form = editForm(rowHtml(section(await render(), "monitors"))[name]);
+    expect(inputValue(form, "name")).toBe(name);
+    expect(inputValue(form, "path")).toBe(path);
+    expect(selectedOption(form, "address_variable")).toEqual([addressVariable]);
+    expect(selectedOption(form, "expect")).toEqual([expect_]);
+  });
+});
+
+describe("고를 수 있는 주소 설정이 없으면(address_variables null) 편집 폼이 없다(테스트의 빈 곳)", () => {
+  it("address_variables: null → 줄의 고치기 · 빼기 · 더하기 폼 없음 · 읽기 칸은 그대로", async () => {
+    alert.settingsExtra = { address_variables: null };
+    const html = await render();
+    expectNoEditForms(html);
+    expect(Object.keys(rowHtml(section(html, "monitors")))).toEqual(["backend", "backend-deps", "front"]);
+  });
+});
+
+describe("기한 신호 — 화면의 호출(GET /settings · GET /settings/revisions)마다 AbortSignal 이 넘어간다(테스트의 빈 곳)", () => {
+  it("init.signal 이 AbortSignal", async () => {
+    await render();
+    expect(alert.requests.map((request) => request.path).sort()).toEqual(["/settings", "/settings/revisions"]);
+    for (const request of alert.requests) expect(request.init.signal, request.path).toBeInstanceOf(AbortSignal);
+  });
+});
