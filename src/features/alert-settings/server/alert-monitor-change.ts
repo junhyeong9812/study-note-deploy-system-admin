@@ -14,7 +14,7 @@
  *       되돌리기는 POST /settings/revisions/{id}/restore 한 번(목록을 스스로 만들지 않는다). probe 는 다시 부르지 않는다. 그사이 다른 판이 생겼으면 알림 서버가 409.
  * 응답(HTML · no-store · 스크립트 없음 · 모든 갈래에 "알림 설정으로 돌아가기"): 확인 화면 200 · 저장됨 200 · 그사이 바뀜 409 · 검사 실패 422 · 바뀐 것 없음 422 ·
  *   확인 값 틀림 400 · 낡음 410 · 비밀번호 틀림 401 · 잠김 423 · 설정 없음 503 · 비밀값 다름 502 · 닿지 않음 502 · 모름 504("저장됐을 수도 있다") · 판 기능을 쓸 수 없음 503.
- * 로그: 한 요청에 한 줄 `alert-monitor:<결과> account=<계정> action=<동작> target=<이름|-> revision=<새 판|->`(되돌리기는 뒤에 ` source=<판>`) —
+ * 로그: 한 요청에 한 줄 `alert-monitor:<결과> account=<계정> action=<동작> target=<이름|-> revision=<새 판|->`(고치기로 이름이 바뀌면 뒤에 ` name=<새 이름>` · 되돌리기는 ` source=<판>`) —
  *   비밀값 · 알림 서버의 주소 · 비밀번호 · 확인 값 · 알림 서버의 원문은 싣지 않는다. 그 요청의 추적 ID 범위에서 돈다(로그 줄 · 알림 서버 호출의 X-Request-Id). */
 import "server-only";
 import {
@@ -31,6 +31,7 @@ import { loginService } from "@/features/auth/server/login-service";
 import { requireApiSession } from "@/features/auth/server/require-session";
 import { requestedByFor } from "@/features/deploy-redeploy/lib/redeploy-requester";
 import { escapeHtml, readBoundedBody } from "@/features/deploy-redeploy/server/redeploy-accept";
+import { formatKoreanTime } from "@/features/deploys/lib/deploy-format";
 import { parseMonitors } from "@/features/status/lib/status-overview";
 import { readServerConfig, sessionSigningKey, type ServerConfig } from "@/shared/config/server-config";
 import { log } from "@/shared/lib/logger";
@@ -43,7 +44,6 @@ import type { UpstreamFailure } from "@/shared/lib/upstream-result";
 /** 본문(application/x-www-form-urlencoded) 상한. */
 export const ALERT_MONITOR_BODY_MAX_BYTES = 4_096;
 const FORM_MEDIA_TYPE = "application/x-www-form-urlencoded";
-const ALERT_SETTINGS_SCREEN_PATH = "/alert-settings";
 
 const ACTION_PATHS: Record<AlertMonitorAction, string> = {
   add: "/api/alert-settings/monitors/add",
@@ -80,7 +80,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   unknown_address_variable: "알림 서버에 없는 주소 설정입니다",
   invalid_path: "경로의 꼴이 맞지 않습니다 — / 로 시작하고 영문 · 숫자 · . _ ~ / - 만 200자까지(.. · // · 질의 · ${…} 없이)",
   invalid_expect: "정상의 기준이 맞지 않습니다(status · components)",
-  invalid_count: "마지막 하나는 뺄 수 없습니다(감시 대상은 1~40개)",
+  invalid_count: "감시 대상은 1 ~ 40개여야 합니다",
   unreadable_revision: "읽을 수 없는 판으로는 되돌릴 수 없습니다",
   invalid_requested_by: "보낸 사람의 이름이 맞지 않습니다",
 };
@@ -90,14 +90,17 @@ interface LogSubject {
   action: AlertMonitorAction;
   target: string | null;
   revision: number | null;
+  /** 고치기의 새 이름(대상과 다를 때만) */
+  newName: string | null;
   /** 되돌리기의 판 */
   source: number | null;
 }
 
 function logOutcome(subject: LogSubject, outcome: string, level: "info" | "warning" = "warning") {
+  const newName = subject.newName === null ? "" : ` name=${subject.newName}`;
   const source = subject.source === null ? "" : ` source=${subject.source}`;
   void log(currentRequestId(),
-    `alert-monitor:${outcome} account=${subject.account} action=${subject.action} target=${subject.target ?? "-"} revision=${subject.revision ?? "-"}${source}`, level);
+    `alert-monitor:${outcome} account=${subject.account} action=${subject.action} target=${subject.target ?? "-"} revision=${subject.revision ?? "-"}${newName}${source}`, level);
 }
 
 /** 폼의 칸 — 첫 걸음의 칸(values) · 둘째 걸음이면 확인 화면이 본 판 번호와 확인 값 · 비밀번호(없으면 ""). */
@@ -216,10 +219,6 @@ function errorsHtml(errors: AlertFieldError[], lines: AlertMonitorLine[] | null)
   return `<ul>${items.join("")}</ul>`;
 }
 
-function backAgainHtml(): string {
-  return `<p><a href="${ALERT_SETTINGS_SCREEN_PATH}">다시 보기</a></p>`;
-}
-
 /** 확인 화면의 폼 — 숨은 칸(첫 걸음의 칸 · 판 번호 · 확인 값) + 빼기 · 되돌리기는 비밀번호 칸. */
 function confirmationFormHtml(action: AlertMonitorAction, values: Record<string, string>, baseRevision: number, confirmation: string): string {
   const hidden = (name: string, value: string) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
@@ -273,7 +272,7 @@ function storeUnavailablePage(context: Context): Response {
 
 function stalePage(context: Context, detail: string): Response {
   logOutcome(context.subject, "stale");
-  return resultPage(409, "그사이 바뀌었습니다", `${detail} 아무것도 쓰지 않았습니다 — 알림 설정을 다시 보고 처음부터 하세요.`, backAgainHtml());
+  return resultPage(409, "그사이 바뀌었습니다", `${detail} 아무것도 쓰지 않았습니다 — 알림 설정을 다시 보고 처음부터 하세요.`, "", "알림 설정으로 돌아가 다시 보기");
 }
 
 function noChangePage(context: Context): Response {
@@ -351,8 +350,9 @@ function subjectOf(action: AlertMonitorAction, values: Record<string, string>): 
   return FIRST_FIELDS[action].map((name) => values[name]).join("\n");
 }
 
-/** 빼는 대상이 지금 장애인가 — 알림 서버의 GET /monitors(ALERT_SECRET 길 · 읽기만). 읽지 못하면 null(빼기를 막지 않는다). */
-async function downSinceOf(config: ServerConfig, target: string): Promise<{ down: boolean; since: string | null } | null> {
+/** 도는 판의 대상마다 지금 장애인가(이름 → 장애면 시작 시각 · 아니면 null) — 알림 서버의 GET /monitors(ALERT_SECRET 길 · 읽기만) 한 번.
+ * 읽지 못하면 null(빼기 · 되돌리기를 막지 않는다). 도는 판에 없는 이름(저장됐지만 적용 전)은 맵에 없다. */
+async function monitorStatuses(config: ServerConfig): Promise<Map<string, { down: boolean; since: string | null }> | null> {
   if (config.alertSecret.length === 0) return null;
   const response = await getUpstream(upstreamUrl(config.alertUrl, "/monitors"), {
     fetch: (input, init) => fetch(input, init), headers: { "X-Alert-Secret": config.alertSecret },
@@ -360,8 +360,15 @@ async function downSinceOf(config: ServerConfig, target: string): Promise<{ down
   if (!response.ok || response.status !== 200) return null;
   const view = parseMonitors(response);
   if (view === null) return null;
-  const monitor = view.monitors.find((each) => each.name === target);
-  return { down: monitor?.status === "DOWN", since: monitor?.downSince ?? null };
+  return new Map(view.monitors.map((monitor) => [monitor.name, { down: monitor.status === "DOWN", since: monitor.downSince }]));
+}
+
+const STATUS_UNREADABLE_HTML = "<p>지금 상태를 읽지 못했습니다(장애 중인지 확인하지 못했습니다).</p>";
+
+/** 빠지는 대상이 지금 장애면 한 줄 — 이름과 시작 시각(한국 시각 · 꼴이 틀리면 받은 글 그대로)이 같은 줄. */
+function closingHtml(name: string, since: string | null): string {
+  const from = since === null ? "" : ` · ${formatKoreanTime(since)} 부터`;
+  return `<p><strong>진행 중인 장애가 감시에서 뺌으로 닫힙니다</strong> — ${escapeHtml(`${name}${from}`)} (설정 변경 알림에 함께 적힙니다).</p>`;
 }
 
 async function firstStep(context: Context, values: Record<string, string>): Promise<Response> {
@@ -396,10 +403,11 @@ async function firstStep(context: Context, values: Record<string, string>): Prom
   const form = confirmationFormHtml(action, values, latestRevision, confirmationOf(context, values, latestRevision));
   if (action === "remove") {
     const removed = change.before!;
-    const status = await downSinceOf(context.config, removed.name);
-    const statusHtml = status === null
-      ? "<p>지금 상태를 읽지 못했습니다(장애 중인지 확인하지 못했습니다).</p>"
-      : status.down ? `<p><strong>진행 중인 장애가 감시에서 뺌으로 닫힙니다</strong>${status.since === null ? "" : `(${escapeHtml(status.since)} 부터)`} — 설정 변경 알림에 함께 적힙니다.</p>` : "";
+    const statuses = await monitorStatuses(context.config);
+    const status = statuses?.get(removed.name);
+    const statusHtml = statuses === null ? STATUS_UNREADABLE_HTML
+      : status === undefined ? "<p>아직 적용 전이라 상태가 없습니다(도는 판에 없는 대상입니다).</p>"
+        : status.down ? closingHtml(removed.name, status.since) : "";
     logOutcome(context.subject, "confirmation_required", "info");
     return resultPage(200, "감시 대상을 뺍니다 — 비밀번호를 다시 확인합니다",
       `판 ${latestRevision} 의 목록에서 아래 대상을 뺀 새 판을 만듭니다. 로그인 비밀번호를 넣으면 저장합니다(5분 안에).`,
@@ -436,18 +444,27 @@ async function restoreFirstStep(context: Context, values: Record<string, string>
   if (currentLines !== null && sameLines(currentLines, targetLines)) return noChangePage(context);
 
   let differenceHtml = `<p>저장된 최신 판(판 ${latestRevision})을 읽을 수 없어 차이를 보일 수 없습니다.</p>`;
+  let statusHtml = "";
   if (currentLines !== null) {
     const names = (lines: AlertMonitorLine[]) => new Set(lines.map((line) => line.name));
     const added = targetLines.filter((line) => !names(currentLines).has(line.name)).map((line) => line.name);
     const removed = currentLines.filter((line) => !names(targetLines).has(line.name)).map((line) => line.name);
     const changed = targetLines.filter((line) => currentLines.some((other) => other.name === line.name && !sameLine(other, line))).map((line) => line.name);
     const item = (title: string, list: string[]) => `<li>${escapeHtml(`${title}: ${list.length === 0 ? "없음" : list.join(", ")}`)}</li>`;
-    differenceHtml = `<p>지금(판 ${latestRevision})과의 차이:</p><ul>${item("더함", added)}${item("뺌", removed)}${item("고침", changed)}</ul>`;
+    differenceHtml = `<p>저장된 최신(판 ${latestRevision})과의 차이:</p><ul>${item("더함", added)}${item("뺌", removed)}${item("고침", changed)}</ul>`;
+    // 빠지는 대상 가운데 지금 장애인 것마다 한 줄(빼기와 같은 문구)
+    if (removed.length > 0) {
+      const statuses = await monitorStatuses(context.config);
+      statusHtml = statuses === null ? STATUS_UNREADABLE_HTML : removed.flatMap((name) => {
+        const status = statuses.get(name);
+        return status?.down ? [closingHtml(name, status.since)] : [];
+      }).join("");
+    }
   }
   logOutcome(context.subject, "confirmation_required", "info");
   return resultPage(200, `판 ${id} 로 되돌립니다 — 비밀번호를 다시 확인합니다`,
     `판 ${id} 의 목록으로 새 판을 만듭니다(판은 지우지 않습니다). 로그인 비밀번호를 넣으면 저장합니다(5분 안에).`,
-    differenceHtml + `<p>되돌린 뒤의 목록(판 ${id}):</p>` + linesTableHtml(targetLines.map((line): [null, AlertMonitorLine] => [null, line]))
+    differenceHtml + statusHtml + `<p>되돌린 뒤의 목록(판 ${id}):</p>` + linesTableHtml(targetLines.map((line): [null, AlertMonitorLine] => [null, line]))
       + confirmationFormHtml(context.action, values, latestRevision, confirmationOf(context, values, latestRevision)));
 }
 
@@ -505,7 +522,9 @@ export async function alertMonitorChangeResponse(request: Request, action: Alert
   return inRequestScope(async () => {
     const config = readServerConfig();
     const requestedBy = requestedByFor(config.adminUser);
-    const subject: LogSubject = { account: requestedBy !== null ? config.adminUser : "(not_allowed)", action, target: null, revision: null, source: null };
+    const subject: LogSubject = {
+      account: requestedBy !== null ? config.adminUser : "(not_allowed)", action, target: null, revision: null, newName: null, source: null,
+    };
 
     // 1 출처 — 로그인 · 다른 쓰기 동작과 같은 검사
     if (!isAllowedOrigin(request.headers.get("origin"), config.adminOrigin)) {
@@ -539,6 +558,7 @@ export async function alertMonitorChangeResponse(request: Request, action: Alert
     const named = form.values.target ?? form.values.name;
     subject.target = named !== undefined && NAME_PATTERN.test(named) ? named : null;
     subject.source = action === "restore" ? Number(form.values.revision) : null;
+    if (action === "edit" && form.values.name !== form.values.target && NAME_PATTERN.test(form.values.name)) subject.newName = form.values.name;
 
     const context: Context = {
       config, action, subject, requestedBy,

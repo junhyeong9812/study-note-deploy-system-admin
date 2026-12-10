@@ -92,7 +92,8 @@ export interface AlertRevisionDifference {
   changed: string[];
 }
 
-/** 판의 기록 한 줄(GET /settings/revisions). 읽을 수 없는 판은 readable false · 대상 수와 차이 null. */
+/** 판의 기록 한 줄(GET /settings/revisions). 읽을 수 없는 판은 readable false · 대상 수와 차이 null.
+ * summary: 앞 판과의 차이 · "uncountable"(알림 서버가 null 을 줌 — 이 판이나 앞 판을 읽을 수 없어 세지 못함) · null(꼴이 맞지 않음). */
 export interface AlertRevisionSummary {
   id: number;
   createdAt: string | null;
@@ -100,7 +101,7 @@ export interface AlertRevisionSummary {
   monitorCount: number | null;
   applied: boolean | null;
   readable: boolean;
-  summary: AlertRevisionDifference | null;
+  summary: AlertRevisionDifference | "uncountable" | null;
 }
 
 /** 한 판(GET /settings/revisions/{id}). 읽을 수 없는 판은 monitors null. */
@@ -258,7 +259,8 @@ function revisionSummaryOf(value: unknown): AlertRevisionSummary | null {
   if (id === null) return null;
   return {
     id, createdAt: textOrNull(value.created_at), createdBy: textOrNull(value.created_by), monitorCount: integerOrNull(value.monitor_count),
-    applied: typeof value.applied === "boolean" ? value.applied : null, readable: value.readable === true, summary: differenceOf(value.summary),
+    applied: typeof value.applied === "boolean" ? value.applied : null, readable: value.readable === true,
+    summary: value.summary === null ? "uncountable" : differenceOf(value.summary),
   };
 }
 
