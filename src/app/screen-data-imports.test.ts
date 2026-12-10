@@ -97,6 +97,7 @@ const API_ONLY_ENTRY_MODULES: readonly string[] = [
   "features/claude-usage/server/claude-limits-change.ts",   // POST /api/claude-usage/limits(상한 바꾸기)만 — 화면이 없다
   "features/owner-mark/server/owner-mark-change.ts",   // POST /api/owner-mark · /api/owner-mark/clear(주인 표시 심기 · 지우기)만 — 화면이 없다
   "features/alert-settings/server/alert-test-send.ts",   // POST /api/alert-settings/test-send(시험 발송)만 — 화면이 없다
+  "features/alert-settings/server/alert-monitor-change.ts",   // POST /api/alert-settings/monitors/{add,edit,remove} · /api/alert-settings/revisions/restore(감시 대상 편집 · 되돌리기)만 — 화면이 없다
 ];
 
 /** 주석을 뺀 소스 — 세션 검증 호출을 주석의 글자로 채우지 못하게. */

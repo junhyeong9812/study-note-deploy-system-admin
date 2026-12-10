@@ -420,4 +420,26 @@ describe("알림 설정 — 클라이언트 · 화면 · 시험 발송의 호출
       expectSettingsSecretOnEveryCall(recorder.calls);
     });
   }
+
+  // ---- 감시 대상 편집(명세 ⑦ A3) — 네 쓰기 경로(첫 걸음)의 알림 서버 호출에도 호출자 하나 · 설정 경로(/settings…)는 설정용 비밀값 ----
+  const MONITOR_CHANGE_ROUTES: [string, () => Promise<unknown>, string][] = [
+    ["/api/alert-settings/monitors/add", () => import("@/app/api/alert-settings/monitors/add/route"), "name=llm-new&address_variable=MONITOR_LLM_URL&path=%2Fv1%2Fhealth&expect=status"],
+    ["/api/alert-settings/monitors/edit", () => import("@/app/api/alert-settings/monitors/edit/route"), "target=front&name=front&address_variable=MONITOR_FRONT_URL&path=%2Fready&expect=status"],
+    ["/api/alert-settings/monitors/remove", () => import("@/app/api/alert-settings/monitors/remove/route"), "target=front"],
+    ["/api/alert-settings/revisions/restore", () => import("@/app/api/alert-settings/revisions/restore/route"), "revision=2"],
+  ];
+  for (const [path, load, body] of MONITOR_CHANGE_ROUTES) {
+    for (const [incomingLabel, incoming] of INCOMING_CALLERS) {
+      it(`POST ${path} · ${incomingLabel}`, async () => {
+        const route = (await load()) as { POST: (request: Request) => Promise<Response> };
+        await route.POST(new Request(new URL(path, FAKE_ORIGIN), {
+          method: "POST", body, headers: { origin: FAKE_ORIGIN, "content-type": "application/x-www-form-urlencoded", "x-real-ip": "198.51.100.77", ...incoming },
+        }));
+        expectAdminOnEveryCall(recorder.calls, `POST ${path} · ${incomingLabel}`);
+        for (const call of recorder.calls.filter((each) => each.url.pathname.startsWith("/settings"))) {
+          expect(call.headers.get("x-alert-settings-secret"), `${call.url.pathname} 의 설정용 비밀값`).toBe(FAKE_ALERT_SETTINGS_SECRET_VALUE);
+        }
+      });
+    }
+  }
 });
