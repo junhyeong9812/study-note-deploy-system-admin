@@ -101,15 +101,17 @@ function ExpectSelect({ id, selected }: { id: string; selected: string }) {
   );
 }
 
-/** 이름 · 주소 설정(고르기) · 경로 · 정상의 기준 — 더하기 · 고치기 폼이 함께 쓴다. idPrefix 로 라벨을 잇는다. */
+/** (이름) · 주소 설정(고르기) · 경로 · 정상의 기준 — 더하기 · 고치기 폼이 함께 쓴다. 고치기는 이름을 바꾸지 않아 name 이 null(이름 칸 없음). idPrefix 로 라벨을 잇는다. */
 function MonitorFields({ idPrefix, choices, name, addressVariable, path, expect }: {
-  idPrefix: string; choices: string[]; name: string; addressVariable: string; path: string; expect: string;
+  idPrefix: string; choices: string[]; name: string | null; addressVariable: string; path: string; expect: string;
 }) {
   return (
     <div className={styles.fields}>
-      <label className={styles.field} htmlFor={`${idPrefix}-name`}>이름(영문 소문자 · 숫자 · -)
-        <input id={`${idPrefix}-name`} name="name" required maxLength={40} pattern="[a-z0-9\-]{1,40}" autoComplete="off" defaultValue={name} />
-      </label>
+      {name !== null && (
+        <label className={styles.field} htmlFor={`${idPrefix}-name`}>이름(영문 소문자 · 숫자 · -)
+          <input id={`${idPrefix}-name`} name="name" required maxLength={40} pattern="[a-z0-9\-]{1,40}" autoComplete="off" defaultValue={name} />
+        </label>
+      )}
       <label className={styles.field} htmlFor={`${idPrefix}-address`}>주소 설정
         <AddressVariableSelect id={`${idPrefix}-address`} choices={choices} selected={addressVariable} />
       </label>
@@ -132,14 +134,15 @@ function MonitorRowActions({ monitor, index, choices }: { monitor: AlertMonitor 
         <summary aria-label={`${monitor.name} 고치기`}>고치기</summary>
         <form className={styles.form} method="post" action={MONITOR_EDIT_ACTION}>
           <input type="hidden" name="target" value={monitor.name} />
-          <MonitorFields idPrefix={`alert-monitor-edit-${index}`} choices={choices} name={monitor.name}
+          <p className={styles.note}>{`${monitor.name} 의 주소 설정 · 경로 · 정상의 기준을 고칩니다. 이름을 바꾸려면 빼고 다시 더하세요(빼기는 비밀번호를 다시 묻습니다).`}</p>
+          <MonitorFields idPrefix={`alert-monitor-edit-${index}`} choices={choices} name={null}
             addressVariable={masked?.[1] ?? ""} path={masked?.[2] ?? ""} expect={monitor.expect ?? ""} />
           <button className={styles.submit} type="submit">고치기 — 확인 화면으로</button>
         </form>
       </details>
       <form method="post" action={MONITOR_REMOVE_ACTION}>
         <input type="hidden" name="target" value={monitor.name} />
-        <button type="submit" aria-label={`${monitor.name} 빼기`}>빼기</button>
+        <button className={styles.danger} type="submit" aria-label={`${monitor.name} 빼기`}>빼기</button>
       </form>
     </div>
   );
@@ -251,13 +254,13 @@ function RevisionsBody({ revisions, edit }: { revisions: AlertSettingsScreenData
                 <td>{namesOr(summary, (difference) => difference.added)}</td>
                 <td>{namesOr(summary, (difference) => difference.removed)}</td>
                 <td>{namesOr(summary, (difference) => difference.changed)}</td>
-                <td>{appliedText(summary.applied)}</td>
+                <td className={styles.nowrap}>{appliedText(summary.applied)}</td>
                 <td className={styles.nowrap}>
                   {noRestoreReason(summary) === null
                     ? (
                       <form method="post" action={REVISION_RESTORE_ACTION}>
                         <input type="hidden" name="revision" value={String(summary.id)} />
-                        <button type="submit" aria-label={`판 ${summary.id} 로 되돌리기`}>이 판으로 되돌리기</button>
+                        <button className={styles.danger} type="submit" aria-label={`판 ${summary.id} 로 되돌리기`}>이 판으로 되돌리기</button>
                       </form>
                     )
                     : <span className={styles.unknown}>{noRestoreReason(summary)}</span>}

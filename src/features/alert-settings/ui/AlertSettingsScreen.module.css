@@ -32,3 +32,6 @@
 /* 좁은 화면에서는 이 두 표를 가로로 밀어 본다(.scroller 가 overflow-x:auto) — 주소가 글자마다 꺾이거나 되돌리기 칸이 잘리지 않게. 넓은 화면에서는 이 폭보다 넓어 모양이 같다. */
 .monitorTable { min-width: 48rem; }
 .revisionTable { min-width: 60rem; }
+/* 위험한 단추(빼기 · 되돌리기) — 실패 색 토큰으로 테두리와 글자(배경은 --bg). 글은 그대로라 색만으로 말하지 않는다. */
+.danger { color: var(--danger); border: 1px solid var(--danger); background: var(--bg); border-radius: var(--radius-sm); font-weight: 600; }
+.danger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
