@@ -14,7 +14,7 @@
  *       되돌리기는 POST /settings/revisions/{id}/restore 한 번(목록을 스스로 만들지 않는다). probe 는 다시 부르지 않는다. 그사이 다른 판이 생겼으면 알림 서버가 409.
  * 응답(HTML · no-store · 스크립트 없음 · 모든 갈래에 "알림 설정으로 돌아가기"): 확인 화면 200 · 저장됨 200 · 그사이 바뀜 409 · 검사 실패 422 · 바뀐 것 없음 422 ·
  *   확인 값 틀림 400 · 낡음 410 · 비밀번호 틀림 401 · 잠김 423 · 설정 없음 503 · 비밀값 다름 502 · 닿지 않음 502 · 모름 504("저장됐을 수도 있다") · 판 기능을 쓸 수 없음 503.
- * 로그: 한 요청에 한 줄 `alert-monitor:<결과> account=<계정> action=<동작> target=<이름|-> revision=<새 판|->`(고치기로 이름이 바뀌면 뒤에 ` name=<새 이름>` · 되돌리기는 ` source=<판>`) —
+ * 로그: 한 요청에 한 줄 `alert-monitor:<결과> account=<계정> action=<동작> target=<이름|-> revision=<새 판|->`(되돌리기는 뒤에 ` source=<판>`) —
  *   비밀값 · 알림 서버의 주소 · 비밀번호 · 확인 값 · 알림 서버의 원문은 싣지 않는다. 그 요청의 추적 ID 범위에서 돈다(로그 줄 · 알림 서버 호출의 X-Request-Id). */
 import "server-only";
 import {
@@ -54,7 +54,8 @@ const ACTION_PATHS: Record<AlertMonitorAction, string> = {
 /** 첫 걸음의 칸(화면의 폼이 보내는 것 — 이 차례로 확인 값의 내용 · 숨은 칸이 된다). */
 const FIRST_FIELDS: Record<AlertMonitorAction, readonly string[]> = {
   add: ["name", "address_variable", "path", "expect"],
-  edit: ["target", "name", "address_variable", "path", "expect"],
+  // 고치기는 이름을 바꾸지 않는다 — 대상(target)과 세 칸만(이름을 바꾸려면 빼고 다시 더한다 · 빼기의 비밀번호 · 장애 경고를 건너뛰지 않게)
+  edit: ["target", "address_variable", "path", "expect"],
   remove: ["target"],
   restore: ["revision"],
 };
@@ -90,17 +91,14 @@ interface LogSubject {
   action: AlertMonitorAction;
   target: string | null;
   revision: number | null;
-  /** 고치기의 새 이름(대상과 다를 때만) */
-  newName: string | null;
   /** 되돌리기의 판 */
   source: number | null;
 }
 
 function logOutcome(subject: LogSubject, outcome: string, level: "info" | "warning" = "warning") {
-  const newName = subject.newName === null ? "" : ` name=${subject.newName}`;
   const source = subject.source === null ? "" : ` source=${subject.source}`;
   void log(currentRequestId(),
-    `alert-monitor:${outcome} account=${subject.account} action=${subject.action} target=${subject.target ?? "-"} revision=${subject.revision ?? "-"}${newName}${source}`, level);
+    `alert-monitor:${outcome} account=${subject.account} action=${subject.action} target=${subject.target ?? "-"} revision=${subject.revision ?? "-"}${source}`, level);
 }
 
 /** 폼의 칸 — 첫 걸음의 칸(values) · 둘째 걸음이면 확인 화면이 본 판 번호와 확인 값 · 비밀번호(없으면 ""). */
@@ -142,9 +140,9 @@ function parseChangeForm(action: AlertMonitorAction, fields: URLSearchParams): C
   return { values, baseRevision: base === null ? null : Number(base), confirmation: fields.get("confirmation"), password: fields.get("password") ?? "" };
 }
 
-/** 더하기 · 고치기의 새 줄. */
+/** 더하기 · 고치기의 새 줄 — 고치기의 이름은 대상 그대로. */
 function lineOf(values: Record<string, string>): AlertMonitorLine {
-  return { name: values.name, address_variable: values.address_variable, path: values.path, expect: values.expect };
+  return { name: values.target ?? values.name, address_variable: values.address_variable, path: values.path, expect: values.expect };
 }
 
 /** 어드민이 먼저 거절하는 뻔한 것(더하기 · 고치기) — 틀린 것 전부. */
@@ -188,9 +186,6 @@ function applyChange(action: Exclude<AlertMonitorAction, "restore">, values: Rec
   }
   const line = lineOf(values);
   if (sameLine(line, lines[index])) return { kind: "no_change" };
-  if (line.name !== values.target && lines.some((each) => each.name === line.name)) {
-    return { kind: "rejected", errors: [{ index: null, field: "name", code: "duplicate_name" }] };
-  }
   return { kind: "changed", lines: lines.map((each, at) => (at === index ? line : each)), before: lines[index], after: line };
 }
 
@@ -219,6 +214,9 @@ function errorsHtml(errors: AlertFieldError[], lines: AlertMonitorLine[] | null)
   return `<ul>${items.join("")}</ul>`;
 }
 
+/** 위험한 단추(빼기 · 되돌리기의 "비밀번호를 확인하고 …") — 화면의 실패 색 토큰(--danger · --bg 의 밝은 값)으로 테두리와 글자. 결과 화면은 토큰을 읽지 않는 맨 HTML 이라 값을 그대로 쓴다. */
+const DANGER_BUTTON_STYLE = "color: #b91c1c; border: 1px solid #b91c1c; background: #ffffff; border-radius: 6px; padding: 0.25rem 0.75rem; font-weight: 600;";
+
 /** 확인 화면의 폼 — 숨은 칸(첫 걸음의 칸 · 판 번호 · 확인 값) + 빼기 · 되돌리기는 비밀번호 칸. */
 function confirmationFormHtml(action: AlertMonitorAction, values: Record<string, string>, baseRevision: number, confirmation: string): string {
   const hidden = (name: string, value: string) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`;
@@ -230,7 +228,7 @@ function confirmationFormHtml(action: AlertMonitorAction, values: Record<string,
   return `<form method="post" action="${escapeHtml(ACTION_PATHS[action])}">`
     + FIRST_FIELDS[action].map((name) => hidden(name, values[name])).join("")
     + hidden("base_revision", String(baseRevision)) + hidden("confirmation", confirmation)
-    + `${password}<p><button type="submit">${escapeHtml(button)}</button></p></form>`;
+    + `${password}<p><button type="submit"${NEEDS_PASSWORD[action] ? ` style="${DANGER_BUTTON_STYLE}"` : ""}>${escapeHtml(button)}</button></p></form>`;
 }
 
 /** 한 번 불러 본 결과 — 어느 쪽이어도 저장할 수 있다. 너무 잦거나 불러 보지 못했으면 "불러 본 결과"라고 하지 않는다. */
@@ -523,7 +521,7 @@ export async function alertMonitorChangeResponse(request: Request, action: Alert
     const config = readServerConfig();
     const requestedBy = requestedByFor(config.adminUser);
     const subject: LogSubject = {
-      account: requestedBy !== null ? config.adminUser : "(not_allowed)", action, target: null, revision: null, newName: null, source: null,
+      account: requestedBy !== null ? config.adminUser : "(not_allowed)", action, target: null, revision: null, source: null,
     };
 
     // 1 출처 — 로그인 · 다른 쓰기 동작과 같은 검사
@@ -558,7 +556,6 @@ export async function alertMonitorChangeResponse(request: Request, action: Alert
     const named = form.values.target ?? form.values.name;
     subject.target = named !== undefined && NAME_PATTERN.test(named) ? named : null;
     subject.source = action === "restore" ? Number(form.values.revision) : null;
-    if (action === "edit" && form.values.name !== form.values.target && NAME_PATTERN.test(form.values.name)) subject.newName = form.values.name;
 
     const context: Context = {
       config, action, subject, requestedBy,
