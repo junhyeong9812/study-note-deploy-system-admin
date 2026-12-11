@@ -2,7 +2,7 @@
  * 받은 값(진입 함수가 다섯 칸을 모은 결과)만 그린다 — 다른 서버를 부르지 않고, 서버 모듈 · 클라이언트 · 설정을 임포트하지 않는다.
  * 한 칸이 실패해도 나머지 카드는 그린다 — 실패한 카드에만 "<출처>: <가린 이유>"(고정 글자와 HTTP 상태만). 새로 고침은 같은 주소로 가는 링크(자동 새로 고침 없음).
  * 상태는 색 + 기호 + 글자로 보인다. 다른 서버의 글자(대상 이름 · 가린 사유)는 React 의 글자 출력이라 HTML 로 해석되지 않는다. */
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 import type {
   AlertMonitorsView, BackendDependenciesView, ObserveHealthView, ServiceHealthView, StatusCheckName, StatusOverview,
 } from "@/features/status/lib/status-overview";
@@ -10,8 +10,9 @@ import { formatDuration, formatKoreanTime } from "@/features/deploys/lib/deploy-
 import { monitorIncidentId } from "@/features/incidents/lib/incident-id";
 import { incidentHref } from "@/features/incidents/lib/incidents-query";
 import {
-  ALERT_HEALTH_WORDS, BACKEND_DEPENDENCY_LABELS, CARD_SERVICES, DEPLOY_MASTER_HEALTH_WORDS, OBSERVE_HEALTH_WORDS, STATUS_CARD_LABELS,
-  STATUS_CARD_ORDER, STATUS_PATH, TONE_LABELS, TONE_MARKS, describeMonitor, healthTone, serviceLinksOf, sortMonitors, summarizeStatus,
+  ALERT_HEALTH_WORDS, BACKEND_DEPENDENCY_LABELS, CARD_SERVICES, DEPLOY_MASTER_HEALTH_WORDS, OBSERVE_HEALTH_WORDS, OBSERVE_UNDELIVERED_MONITOR, STATUS_CARD_LABELS,
+  STATUS_CARD_ORDER, STATUS_PATH, TONE_LABELS, TONE_MARKS, describeMonitor, healthTone, monitorLabel, serviceLinksOf, sortMonitors, summarizeStatus,
+  undeliveredReasonLines,
   type HealthWordDescription, type StatusSummary, type StatusTone,
 } from "@/features/status/ui/status-view";
 import { statusResourceSummaryItems, type StatusResourcesSummary } from "@/features/status/lib/status-resources";
@@ -146,6 +147,14 @@ function ObserveHealthCard({ cell, checkedAt }: { cell: StatusOverview["observeH
   );
 }
 
+/** 마지막 사유 칸 — 관측 서버의 미발송 감시의 실패 사유는 칸마다 한 줄(미발송 건수 · 가장 오래된 것 · 마지막 실패), 그 밖은 받은 글 한 줄. */
+function MonitorReason({ name, reason }: { name: string; reason: string }) {
+  if (reason === "") return <span className={styles.none}>—</span>;
+  const lines = name === OBSERVE_UNDELIVERED_MONITOR ? undeliveredReasonLines(reason) : null;
+  if (lines === null) return <span className={styles.reasonText}>{reason}</span>;
+  return <span className={styles.reasonText}>{lines.map((line, index) => <Fragment key={index}>{index > 0 && <br />}{line}</Fragment>)}</span>;
+}
+
 function MonitorTable({ view, checkedAt }: { view: AlertMonitorsView; checkedAt: string }) {
   const now = Date.parse(checkedAt);
   return (
@@ -166,7 +175,10 @@ function MonitorTable({ view, checkedAt }: { view: AlertMonitorsView; checkedAt:
             const since = monitor.downSince === null ? Number.NaN : Date.parse(monitor.downSince);
             return (
               <tr key={`${index}-${monitor.name}`} className={described.tone === "problem" ? styles.rowProblem : undefined}>
-                <td className={styles.monitorName}>{monitor.name}</td>
+                <td className={styles.monitorName}>
+                  {monitorLabel(monitor.name)}
+                  {monitorLabel(monitor.name) !== monitor.name && <span className={styles.meaning}>{monitor.name}</span>}
+                </td>
                 <td>
                   <ToneBadge tone={described.tone} />
                   <span className={styles.meaning}>{described.meaning}</span>
@@ -180,7 +192,7 @@ function MonitorTable({ view, checkedAt }: { view: AlertMonitorsView; checkedAt:
                   )}
                 </td>
                 <td className={styles.reasonCell}>
-                  {monitor.reason === "" ? <span className={styles.none}>—</span> : <span className={styles.reasonText}>{monitor.reason}</span>}
+                  <MonitorReason name={monitor.name} reason={monitor.reason} />
                 </td>
                 <td>
                   {monitor.status !== "DOWN" ? (serviceLinksOf(monitor.name) === null ? <span className={styles.none}>—</span> : <ServiceLinks name={monitor.name} />) : (
@@ -203,7 +215,8 @@ function MonitorsCard({ cell, checkedAt }: { cell: StatusOverview["alertMonitors
   if (!cell.ok) return <Card name="alertMonitors" tone="unknown"><FailureLine name="alertMonitors" failure={cell} /></Card>;
   const view = cell.value;
   const tones = view.monitors.map((monitor) => describeMonitor(monitor).tone);
-  const tone: StatusTone = tones.includes("problem") || view.undelivered > 0 ? "problem" : tones.includes("pending") ? "pending" : "healthy";
+  const tone: StatusTone = tones.includes("problem") || view.undelivered > 0 ? "problem"
+    : tones.includes("unknown") ? "unknown" : tones.includes("pending") ? "pending" : "healthy";
   const downCount = tones.filter((value) => value === "problem").length;
   return (
     <Card name="alertMonitors" tone={tone}>

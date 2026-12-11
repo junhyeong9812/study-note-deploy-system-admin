@@ -1,7 +1,7 @@
 /** 상태 한눈에 화면의 판정과 글자(순수) — 데이터 계층이 준 다섯 칸(StatusOverview)을 요약 · 정렬 · 설명 글자로 옮긴다.
  * 요약의 세 갈래:
  * - 문제: 그 서버에 닿았고, 그 서버가 비정상이라고 답했다(감시 대상 DOWN · 헬스 낱말이 ok 아님(시작 중 제외) · backend 의존성 DOWN · 못 보낸 알림).
- * - 확인 못 함: 그 서버에 닿지 못했거나 답을 해석하지 못했다(칸이 실패 — UpstreamFailure).
+ * - 확인 못 함: 그 서버에 닿지 못했거나 답을 해석하지 못했다(칸이 실패 — UpstreamFailure) · 관측 서버의 미발송 감시가 판정하지 못했다.
  * - 확인 중: 닿았지만 아직 판정 전이다(감시 대상 UNKNOWN · 헬스 starting).
  * 상태 낱말의 뜻은 각 서버의 README · 코드에서 옮겼다(alert README "API" 표 · AlertController.kt health · MonitorTracker.kt,
  * observe README "헬스" 표 · CollectorHealth.kt, backend DependencyHealthController.kt, ci-cd cmd/server/main.go). 받은 값만 쓰고 없는 값을 짓지 않는다. */
@@ -68,9 +68,70 @@ export const BACKEND_DEPENDENCY_LABELS: Readonly<Record<string, string>> = {
   redis: "Redis — 로그 중앙 큐",
 };
 
+/** 관측 서버의 미발송 감시 — 감시 파일에 없고 알림 서버가 스스로 더한다(alert monitor/ObserveUndeliveredWatch.kt).
+ * 관측 서버의 가장 오래된 미발송이 10분 이상이면 실패. 정상일 때는 건수 · 나이를 주지 않는다(사유가 빈 글자) —
+ * 실패의 사유는 "미발송: <건수> · 가장 오래된 것: <나이> 전[ · 마지막 실패: <글>]". 판정하지 못하면 UNKNOWN + 그 까닭(MonitorRound.kt). */
+export const OBSERVE_UNDELIVERED_MONITOR = "observe-undelivered";
+const OBSERVE_UNDELIVERED_LABEL = "관측 서버의 알림 발송";
+const UNDELIVERED_REASON_PREFIX = "미발송: ";
+const UNDELIVERED_REASON_SEPARATOR = " · ";
+
+/** 감시 대상의 화면 이름 — 이름만으로 뜻이 읽히지 않는 감시만 우리말로, 나머지는 받은 이름 그대로. */
+export function monitorLabel(name: string): string {
+  return name === OBSERVE_UNDELIVERED_MONITOR ? OBSERVE_UNDELIVERED_LABEL : name;
+}
+
+/** 미발송 감시의 실패 사유 → 칸마다 한 줄(미발송 건수 · 가장 오래된 것 · 마지막 실패). 실패 사유의 꼴이 아니면 null.
+ * 마지막 실패의 글 안의 " · " 는 나누지 않는다(알림 서버의 메일 본문과 같은 나눔). 받은 글자만 쓴다 — 없는 칸을 짓지 않는다. */
+export function undeliveredReasonLines(reason: string): string[] | null {
+  if (!reason.startsWith(UNDELIVERED_REASON_PREFIX)) return null;
+  const parts = reason.split(UNDELIVERED_REASON_SEPARATOR);
+  return parts.length <= 3 ? parts : [...parts.slice(0, 2), parts.slice(2).join(UNDELIVERED_REASON_SEPARATOR)];
+}
+
+/** 미발송 감시를 판정하지 못한 까닭(alert MonitorProbe.kt · ObserveUndeliveredWatch.kt의 글) → 우리말. 모르는 까닭은 원문 그대로. */
+const UNJUDGED_REASON_WORDS: ReadonlyArray<{ pattern: RegExp; meaning: (match: RegExpExecArray) => string }> = [
+  { pattern: /^unreachable$/, meaning: () => "관측 서버에 닿지 못함" },
+  { pattern: /^status (\d+)/, meaning: (match) => `관측 서버가 정상이 아닌 응답을 줌(HTTP ${match[1]})` },
+  { pattern: /^(\d+)초 안에 응답이 끝나지 않았다$/, meaning: (match) => `관측 서버가 ${match[1]}초 안에 답하지 않음` },
+  { pattern: /^본문을 JSON 으로 읽을 수 없다$/, meaning: () => "관측 서버의 응답을 읽을 수 없음" },
+  { pattern: /^oldest_undelivered_alert_age_seconds 칸이 없다$/, meaning: () => "관측 서버가 옛 버전이라 값을 주지 않음" },
+  { pattern: /^oldest_undelivered_alert_age_seconds 가 수가 아니다$/, meaning: () => "관측 서버가 준 값이 수가 아님" },
+  { pattern: /^관측 서버가 미발송의 나이를 읽지 못했다$/, meaning: () => "관측 서버가 아직 세지 못함" },
+];
+
+export function unjudgedReasonMeaning(reason: string): string {
+  for (const word of UNJUDGED_REASON_WORDS) {
+    const match = word.pattern.exec(reason);
+    if (match !== null) return word.meaning(match);
+  }
+  return reason;
+}
+
+export interface MonitorDescription {
+  tone: StatusTone;
+  meaning: string;
+}
+
+/** 미발송 감시의 갈래와 설명 — 판정하지 못함(UNKNOWN + 미발송이 아닌 까닭)은 정상 · 확인 중이 아니라 "확인 못 함". 그 밖은 null(일반 감시의 설명). */
+function describeObserveUndelivered(monitor: AlertMonitorView): MonitorDescription | null {
+  if (monitor.status === "DOWN") return { tone: "problem", meaning: "관측 서버의 알림이 10분 넘게 나가지 못하고 있음" };
+  if (monitor.reason === "") return monitor.status === "UP" ? { tone: "healthy", meaning: "10분 넘게 못 나간 알림 없음" } : null;
+  if (undeliveredReasonLines(monitor.reason) !== null) {
+    return { tone: monitor.status === "UP" ? "caution" : "pending", meaning: "10분 넘게 못 나간 알림이 있음 — 3번 연속이면 문제로 바뀜" };
+  }
+  if (monitor.status === "UNKNOWN") return { tone: "unknown", meaning: unjudgedReasonMeaning(monitor.reason) };
+  return null;
+}
+
 /** 감시 대상 상태(MonitorTracker.kt) → 갈래와 설명.
- * UP 인데 사유가 있으면 1~2번 연속 실패한 것이다(3번 연속이면 DOWN — 성공하면 사유가 지워진다). UNKNOWN 은 뜬 뒤 아직 판정 전. */
-export function describeMonitor(monitor: AlertMonitorView): { tone: StatusTone; meaning: string } {
+ * UP 인데 사유가 있으면 1~2번 연속 실패한 것이다(3번 연속이면 DOWN — 성공하면 사유가 지워진다). UNKNOWN 은 뜬 뒤 아직 판정 전.
+ * 관측 서버의 미발송 감시는 따로(describeObserveUndelivered). */
+export function describeMonitor(monitor: AlertMonitorView): MonitorDescription {
+  if (monitor.name === OBSERVE_UNDELIVERED_MONITOR) {
+    const described = describeObserveUndelivered(monitor);
+    if (described !== null) return described;
+  }
   if (monitor.status === "DOWN") return { tone: "problem", meaning: "3번 연속 확인에 실패함" };
   if (monitor.status === "UNKNOWN") {
     return { tone: "pending", meaning: monitor.reason === "" ? "아직 확인 전" : "확인에 실패하고 있으나 아직 3번 연속은 아님" };
@@ -135,8 +196,10 @@ function healthItems(name: StatusCheckName, cell: UpstreamResult<ServiceHealthVi
 function monitorItems(view: AlertMonitorsView, summary: StatusSummary) {
   for (const monitor of view.monitors) {
     const tone = describeMonitor(monitor).tone;
-    if (tone === "problem") summary.problems.push({ label: `감시 대상 ${monitor.name}` });
-    if (tone === "pending") summary.pending.push({ label: `감시 대상 ${monitor.name}` });
+    const label = `감시 대상 ${monitorLabel(monitor.name)}`;
+    if (tone === "problem") summary.problems.push({ label });
+    if (tone === "unknown") summary.unreachable.push({ label });
+    if (tone === "pending") summary.pending.push({ label });
   }
   if (view.undelivered > 0) summary.problems.push({ label: `못 보낸 알림 ${view.undelivered}건` });
 }
