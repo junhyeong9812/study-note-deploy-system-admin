@@ -2,7 +2,8 @@
  * 요약의 세 갈래:
  * - 문제: 그 서버에 닿았고, 그 서버가 비정상이라고 답했다(감시 대상 DOWN · 헬스 낱말이 ok 아님(시작 중 제외) · backend 의존성 DOWN · 못 보낸 알림).
  * - 확인 못 함: 그 서버에 닿지 못했거나 답을 해석하지 못했다(칸이 실패 — UpstreamFailure) · 관측 서버의 미발송 감시가 판정하지 못했다.
- * - 확인 중: 닿았지만 아직 판정 전이다(감시 대상 UNKNOWN · 헬스 starting).
+ * - 확인 중: 닿았지만 아직 판정 전이다(감시 대상 UNKNOWN — 미발송 감시는 미발송 사유가 붙은 때만 · 헬스 starting).
+ * 요약 · 카드 머리는 이 순서(문제 → 확인 못 함 → 확인 중)로 갈래를 고르고, 감시 대상 표의 줄은 sortMonitors 의 순서를 따른다.
  * 상태 낱말의 뜻은 각 서버의 README · 코드에서 옮겼다(alert README "API" 표 · AlertController.kt health · MonitorTracker.kt,
  * observe README "헬스" 표 · CollectorHealth.kt, backend DependencyHealthController.kt, ci-cd cmd/server/main.go). 받은 값만 쓰고 없는 값을 짓지 않는다. */
 import type {
@@ -89,7 +90,7 @@ export function undeliveredReasonLines(reason: string): string[] | null {
   return parts.length <= 3 ? parts : [...parts.slice(0, 2), parts.slice(2).join(UNDELIVERED_REASON_SEPARATOR)];
 }
 
-/** 미발송 감시를 판정하지 못한 까닭(alert MonitorProbe.kt · ObserveUndeliveredWatch.kt의 글) → 우리말. 모르는 까닭은 원문 그대로. */
+/** 미발송 감시를 판정하지 못한 까닭(alert MonitorProbe.kt · ObserveUndeliveredWatch.kt · MonitorRound.kt의 글) → 우리말. 모르는 까닭은 원문 그대로. */
 const UNJUDGED_REASON_WORDS: ReadonlyArray<{ pattern: RegExp; meaning: (match: RegExpExecArray) => string }> = [
   { pattern: /^unreachable$/, meaning: () => "관측 서버에 닿지 못함" },
   { pattern: /^status (\d+)/, meaning: (match) => `관측 서버가 정상이 아닌 응답을 줌(HTTP ${match[1]})` },
@@ -98,6 +99,8 @@ const UNJUDGED_REASON_WORDS: ReadonlyArray<{ pattern: RegExp; meaning: (match: R
   { pattern: /^oldest_undelivered_alert_age_seconds 칸이 없다$/, meaning: () => "관측 서버가 옛 버전이라 값을 주지 않음" },
   { pattern: /^oldest_undelivered_alert_age_seconds 가 수가 아니다$/, meaning: () => "관측 서버가 준 값이 수가 아님" },
   { pattern: /^관측 서버가 미발송의 나이를 읽지 못했다$/, meaning: () => "관측 서버가 아직 세지 못함" },
+  { pattern: /^failed$/, meaning: () => "관측 서버를 확인하다 뜻밖의 오류가 남" },
+  { pattern: /^(\d+)초 안에 확인을 끝내지 못했다$/, meaning: (match) => `알림 서버의 감시 바퀴가 ${match[1]}초 안에 끝나지 않아 확인하지 못함` },
 ];
 
 export function unjudgedReasonMeaning(reason: string): string {
@@ -142,7 +145,7 @@ export function describeMonitor(monitor: AlertMonitorView): MonitorDescription {
 
 const MONITOR_ORDER: Readonly<Record<StatusTone, number>> = { problem: 0, pending: 1, caution: 2, unknown: 3, healthy: 4 };
 
-/** 문제인 대상이 위로 — 문제 → 확인 중 → 최근 실패 → 정상. 같은 갈래 안에서는 받은 순서 그대로. */
+/** 문제인 대상이 위로 — 문제 → 확인 중 → 최근 실패 → 확인 못 함 → 정상. 같은 갈래 안에서는 받은 순서 그대로. */
 export function sortMonitors(monitors: readonly AlertMonitorView[]): AlertMonitorView[] {
   return monitors
     .map((monitor, index) => ({ monitor, index, order: MONITOR_ORDER[describeMonitor(monitor).tone] }))

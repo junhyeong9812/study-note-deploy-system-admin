@@ -262,6 +262,15 @@ describe("상태 한눈에 — 관측 서버의 미발송 감시", () => {
     return { toneClass: match![1], text: textOf(match![2]) };
   }
 
+  /** 감시 대상 카드 머리(제목 옆)의 배지 — 표 안 줄의 배지는 보지 않는다. */
+  function cardHeadingBadgeOf(html: string): { toneClass: string; text: string } {
+    const heading = /<div class="[^"]*cardHeading[^"]*">([\s\S]*?)<\/div>/.exec(cardOf(html, "alertMonitors"));
+    expect(heading, "카드 머리가 없다").not.toBeNull();
+    const match = /<span class="[^"]*badge[^"]*_(tone[A-Za-z]+)_[^"]*">([\s\S]*?)<\/span>$/.exec(heading![1]);
+    expect(match, "카드 머리의 배지가 없다").not.toBeNull();
+    return { toneClass: match![1], text: textOf(match![2]) };
+  }
+
   it("관측 서버의 미발송을 상태 화면에 보인다", async () => {
     overrides.alertMonitors = () => monitorsBody(withWatch({ status: "DOWN", down_since: "2026-11-22T09:45:00Z", reason: DOWN_REASON }));
     const html = await render();
@@ -298,7 +307,7 @@ describe("상태 한눈에 — 관측 서버의 미발송 감시", () => {
     const summary = summaryOf(html);
     expect(summary).toContain("확인 못 함 1건 — 감시 대상 관측 서버의 알림 발송");
     expect(summary).not.toContain("전부 정상");
-    expect(cardOf(html, "alertMonitors")).toMatch(/class="[^"]*badge[^"]*toneUnknown[^"]*"><span[^>]*>\?<\/span>확인 못 함<\/span>/);   // 카드의 갈래도 정상이 아니다
+    expect(cardHeadingBadgeOf(html)).toEqual({ toneClass: "toneUnknown", text: "?확인 못 함" });   // 카드의 갈래도 정상이 아니다
   });
 
   it.each([
@@ -308,6 +317,8 @@ describe("상태 한눈에 — 관측 서버의 미발송 감시", () => {
     ["status 503 (stalled)", "관측 서버가 정상이 아닌 응답을 줌(HTTP 503)"],
     ["본문을 JSON 으로 읽을 수 없다", "관측 서버의 응답을 읽을 수 없음"],
     ["5초 안에 응답이 끝나지 않았다", "관측 서버가 5초 안에 답하지 않음"],
+    ["failed", "관측 서버를 확인하다 뜻밖의 오류가 남"],
+    ["20초 안에 확인을 끝내지 못했다", "알림 서버의 감시 바퀴가 20초 안에 끝나지 않아 확인하지 못함"],
   ])("판정하지 못한 까닭 '%s' → 확인 못 함 · '%s'", async (reason, meaning) => {
     overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN", reason }));
     const row = watchRowOf(await render());
