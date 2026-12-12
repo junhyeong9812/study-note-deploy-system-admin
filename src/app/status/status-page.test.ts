@@ -237,6 +237,156 @@ describe("상태 한눈에 — 감시 대상", () => {
   });
 });
 
+/** 관측 서버의 미발송 감시 — 알림 서버의 /monitors 에 다른 감시와 같은 네 칸으로 나온다(alert monitor/ObserveUndeliveredWatch.kt · MonitorRound.kt).
+ * 정상이면 건수 · 나이를 주지 않으므로 화면도 수치를 짓지 않는다. 판정하지 못하면 UNKNOWN + 까닭 → "확인 못 함"(정상 · 0 으로 보이지 않는다). */
+describe("상태 한눈에 — 관측 서버의 미발송 감시", () => {
+  const WATCH = "observe-undelivered";
+  const DOWN_REASON = "미발송: 32건 · 가장 오래된 것: 15분 0초 전 · 마지막 실패: ConnectException";
+
+  function withWatch(watch: Partial<Monitor>): Monitor[] {
+    return [...HEALTHY_MONITORS, { name: WATCH, status: "UP", down_since: "", reason: "", ...watch }];
+  }
+
+  /** 감시 대상 표에서 이 감시의 줄(<tr> 안). */
+  function watchRowOf(html: string): string {
+    const rows = [...cardOf(html, "alertMonitors").matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((match) => match[1]);
+    const row = rows.find((candidate) => candidate.includes(WATCH));
+    expect(row, "미발송 감시의 줄이 없다").toBeDefined();
+    return row!;
+  }
+
+  /** 배지의 갈래 class(toneHealthy · toneProblem · …)와 글자. */
+  function badgeOf(row: string): { toneClass: string; text: string } {
+    const match = /<span class="[^"]*badge[^"]*_(tone[A-Za-z]+)_[^"]*">([\s\S]*?)<\/span><span[^>]*>/.exec(row);
+    expect(match, "배지가 없다").not.toBeNull();
+    return { toneClass: match![1], text: textOf(match![2]) };
+  }
+
+  /** 감시 대상 카드 머리(제목 옆)의 배지 — 표 안 줄의 배지는 보지 않는다. */
+  function cardHeadingBadgeOf(html: string): { toneClass: string; text: string } {
+    const heading = /<div class="[^"]*cardHeading[^"]*">([\s\S]*?)<\/div>/.exec(cardOf(html, "alertMonitors"));
+    expect(heading, "카드 머리가 없다").not.toBeNull();
+    const match = /<span class="[^"]*badge[^"]*_(tone[A-Za-z]+)_[^"]*">([\s\S]*?)<\/span>$/.exec(heading![1]);
+    expect(match, "카드 머리의 배지가 없다").not.toBeNull();
+    return { toneClass: match![1], text: textOf(match![2]) };
+  }
+
+  it("관측 서버의 미발송을 상태 화면에 보인다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "DOWN", down_since: "2026-11-22T09:45:00Z", reason: DOWN_REASON }));
+    const html = await render();
+    const row = watchRowOf(html);
+    const text = textOf(row);
+    expect(text).toContain("관측 서버의 알림 발송");
+    expect(badgeOf(row)).toEqual({ toneClass: "toneProblem", text: "✕문제" });
+    expect(text).toContain("관측 서버의 알림이 10분 넘게 나가지 못하고 있음");
+    expect(row).toContain("미발송: 32건<br/>가장 오래된 것: 15분 0초 전<br/>마지막 실패: ConnectException");
+    expect(text).toContain("2026-11-22 18:45:00");
+    expect(row).toContain(`href="/incidents?incident=`);
+    expect(monitorRowNames(html)).not.toContain(WATCH);   // 이름 칸이 우리말 + 원래 이름 두 줄이라 단순 칸 꼴이 아니다
+    expect(summaryOf(html)).toContain("문제 1건 — 감시 대상 관측 서버의 알림 발송");
+    expect(rowIndexOf(html, WATCH)).toBe(0);   // 문제는 맨 위
+  });
+
+  it("정상이면 '10분 넘게 못 나간 알림 없음' — 건수 · 나이를 짓지 않는다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({}));
+    const html = await render();
+    const row = watchRowOf(html);
+    expect(badgeOf(row)).toEqual({ toneClass: "toneHealthy", text: "✓정상" });
+    expect(textOf(row)).toContain("10분 넘게 못 나간 알림 없음");
+    expect(textOf(row)).not.toMatch(/\d+건|0건|가장 오래된 것/);
+    expect(summaryOf(html)).toContain("전부 정상");
+  });
+
+  it("읽지 못하면 확인 못 함으로 보인다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN", reason: "관측 서버가 미발송의 나이를 읽지 못했다" }));
+    const html = await render();
+    const row = watchRowOf(html);
+    expect(badgeOf(row)).toEqual({ toneClass: "toneUnknown", text: "?확인 못 함" });
+    expect(textOf(row)).toContain("관측 서버가 아직 세지 못함");
+    expect(textOf(row)).not.toMatch(/0건|10분 넘게 못 나간 알림 없음/);
+    const summary = summaryOf(html);
+    expect(summary).toContain("확인 못 함 1건 — 감시 대상 관측 서버의 알림 발송");
+    expect(summary).not.toContain("전부 정상");
+    expect(cardHeadingBadgeOf(html)).toEqual({ toneClass: "toneUnknown", text: "?확인 못 함" });   // 카드의 갈래도 정상이 아니다
+  });
+
+  it.each([
+    ["unreachable", "관측 서버에 닿지 못함"],
+    ["oldest_undelivered_alert_age_seconds 칸이 없다", "관측 서버가 옛 버전이라 값을 주지 않음"],
+    ["oldest_undelivered_alert_age_seconds 가 수가 아니다", "관측 서버가 준 값이 수가 아님"],
+    ["status 503 (stalled)", "관측 서버가 정상이 아닌 응답을 줌(HTTP 503)"],
+    ["본문을 JSON 으로 읽을 수 없다", "관측 서버의 응답을 읽을 수 없음"],
+    ["5초 안에 응답이 끝나지 않았다", "관측 서버가 5초 안에 답하지 않음"],
+    ["failed", "관측 서버를 확인하다 뜻밖의 오류가 남"],
+    ["20초 안에 확인을 끝내지 못했다", "알림 서버의 감시 바퀴가 20초 안에 끝나지 않아 확인하지 못함"],
+  ])("판정하지 못한 까닭 '%s' → 확인 못 함 · '%s'", async (reason, meaning) => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN", reason }));
+    const row = watchRowOf(await render());
+    expect(badgeOf(row).text).toBe("?확인 못 함");
+    expect(textOf(row)).toContain(meaning);
+  });
+
+  it("모르는 까닭은 원문 그대로 — 그래도 확인 못 함", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN", reason: "새로운 까닭 xyz" }));
+    const row = watchRowOf(await render());
+    expect(badgeOf(row)).toEqual({ toneClass: "toneUnknown", text: "?확인 못 함" });
+    expect(row).toMatch(/<span class="[^"]*meaning[^"]*">새로운 까닭 xyz<\/span>/);
+  });
+
+  it("사유의 칸이 일부만(마지막 실패 없음 · 건수 알 수 없음) — 받은 칸만 줄로", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "DOWN", down_since: "2026-11-22T09:45:00Z", reason: "미발송: 알 수 없음 · 가장 오래된 것: 11분 3초 전" }));
+    const row = watchRowOf(await render());
+    expect(row).toContain("미발송: 알 수 없음<br/>가장 오래된 것: 11분 3초 전</span></td>");
+    expect(textOf(row)).not.toContain("마지막 실패");
+  });
+
+  it("마지막 실패의 글 안의 ' · ' 는 나누지 않는다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "DOWN", down_since: "2026-11-22T09:45:00Z", reason: "미발송: 2건 · 가장 오래된 것: 10분 0초 전 · 마지막 실패: a · b" }));
+    const row = watchRowOf(await render());
+    expect(row).toContain("<br/>마지막 실패: a · b");
+  });
+
+  it("10분이 안 된 실패가 쌓이는 중(UP + 미발송 사유) → 정상(최근 실패) · 확인 못 함이 아니다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UP", reason: "미발송: 3건 · 가장 오래된 것: 10분 30초 전" }));
+    const html = await render();
+    const row = watchRowOf(html);
+    expect(badgeOf(row).toneClass).toBe("toneCaution");
+    expect(textOf(row)).toContain("10분 넘게 못 나간 알림이 있음 — 3번 연속이면 문제로 바뀜");
+  });
+
+  it("뜬 뒤 아직 판정 전(UNKNOWN + 사유 없음) → 확인 중(일반 감시와 같다)", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN" }));
+    const html = await render();
+    expect(badgeOf(watchRowOf(html)).toneClass).toBe("tonePending");
+    expect(summaryOf(html)).toContain("확인 중 1건 — 감시 대상 관측 서버의 알림 발송");
+  });
+
+  it("줄이 없으면(옛 알림 서버 · 주소 설정 없음) 그리지 않는다 — 수치도 '확인 못 함'도 없다", async () => {
+    const html = await render();
+    expect(cardOf(html, "alertMonitors")).not.toContain("관측 서버의 알림 발송");
+    expect(html).not.toContain(WATCH);
+    expect(cardOf(html, "alertMonitors")).not.toContain("확인 못 함");
+  });
+
+  it("기존 감시 대상의 줄은 그대로다 — 이름 · 배지 · 설명이 바뀌지 않는다", async () => {
+    overrides.alertMonitors = () => monitorsBody(withWatch({ status: "UNKNOWN", reason: "unreachable" }).map((monitor) => (monitor.name === "observe"
+      ? { ...monitor, status: "UNKNOWN", reason: "unreachable" } : monitor)));
+    const html = await render();
+    expect(monitorRowNames(html)).toEqual(["observe", "front", "backend", "backend-deps", "llm", "deploy-master", "deploy-agent-front"]);
+    const card = cardOf(html, "alertMonitors");
+    const observeRow = [...card.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((match) => match[1]).find((row) => row.includes(">observe</td>"))!;
+    expect(badgeOf(observeRow)).toEqual({ toneClass: "tonePending", text: "…확인 중" });
+    expect(textOf(observeRow)).toContain("확인에 실패하고 있으나 아직 3번 연속은 아님");
+    expect(textOf(observeRow)).not.toContain("관측 서버에 닿지 못함");
+    expect(summaryOf(html)).toContain("확인 중 1건 — 감시 대상 observe");
+  });
+});
+
+/** 감시 대상 표에서 그 이름이 든 줄의 순서(0 부터). */
+function rowIndexOf(html: string, name: string): number {
+  return [...cardOf(html, "alertMonitors").matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].slice(1).findIndex((match) => match[1].includes(name));
+}
+
 describe("상태 한눈에 — 한 칸이 실패해도 나머지는 보인다", () => {
   it.each(CELL_NAMES)("%s 만 닿지 않음 → 그 카드에만 '<출처>: 닿지 않음', 요약 '확인 못 함 1건', 나머지 카드는 값", async (failed) => {
     overrides[failed] = () => Promise.reject(leakyNetworkError());
