@@ -3,6 +3,8 @@
  * 흐름: `retry: 5000` → 허브의 사건마다 `event: map` · `id: <sequence>` · `data: <사건 JSON 한 줄>` · 15초마다 주석 줄 ·
  * 세션이 끝나는 때 `event: session` 을 보내고 닫는다. 클라이언트가 끊거나(abort) 읽는 쪽이 취소하면 구독 · 주석 줄 · 세션 타이머를 모두 거둔다.
  * 실패는 조회마다 앱 로그 1줄(upstreamFailureLogLine("traffic", "map", 결과) — 연결 수만큼이 아니다).
+ * 그림의 서버 상자 · 컨테이너: 같은 바퀴에 관측 서버의 자원 지표(`GET /metrics/latest`)를 나란히 부른다(추적 ID 는 따로 — 바퀴마다 새 값 둘 ·
+ * 실패는 `cell=containers` 로그 1줄 · 받지 못해도 통신 지도는 그대로 — 그 까닭만 실린다). 같은 사건(`event: map`)에 실려 30초마다 함께 간다.
  * 의존의 선(⑬ T9d): 같은 흐름에 의존 허브의 사건마다 `event: dependencies` · `data: <사건 JSON 한 줄>`(id 줄 없음) — 통신 지도의 허브와 따로 돈다.
  * 멈출 때(SIGTERM · SIGINT — instrumentation 의 register() 가 프로세스에 한 번 물린다): 허브를 멈추고 열린 흐름을 모두 닫는다(사건 · 주석 줄 없이 —
  * 브라우저는 끊김을 보고 5초 뒤 새 자리에 다시 붙는다). 열린 흐름이 프로세스를 붙잡아 멈춤이 늦어지지 않게. 그 뒤의 새 흐름은 503 `shutting_down`. */
@@ -10,14 +12,15 @@ import "server-only";
 import { SESSION_LIFETIME_MILLISECONDS } from "@/features/auth/lib/session";
 import { unrefScheduler, type Scheduler, type ScheduledTask } from "@/features/auth/lib/replay-scheduler";
 import { requireApiSession, requireSession } from "@/features/auth/server/require-session";
-import { createTrafficMapClient } from "@/features/traffic-map/lib/traffic-map-client";
+import { createTrafficMapClient, type TrafficMapSnapshot } from "@/features/traffic-map/lib/traffic-map-client";
 import { createDependencyClient } from "@/features/traffic-map/lib/dependency-client";
 import type { DependencyLine } from "@/features/traffic-map/lib/dependency-lines";
 import { createTrafficDependencyHub, type TrafficDependencyEvent, type TrafficDependencyHub } from "@/features/traffic-map/lib/traffic-dependency-hub";
 import { createTrafficMapHub, type TrafficMapEvent, type TrafficMapHub } from "@/features/traffic-map/lib/traffic-map-hub";
 import { createTrafficStreamRegistry, type TrafficStreamRegistry } from "@/features/traffic-map/lib/traffic-stream-registry";
 import { parseTrafficMapRange, trafficMapWindow, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
-import { buildTrafficMapView, type TrafficMapView } from "@/features/traffic-map/lib/traffic-map-view";
+import { createResourceMetricsClient } from "@/features/resources/lib/resource-metrics-client";
+import { buildTrafficMapView, trafficContainerSnapshotOf, type TrafficContainerSnapshot, type TrafficMapView } from "@/features/traffic-map/lib/traffic-map-view";
 import { readServerConfig } from "@/shared/config/server-config";
 import { log } from "@/shared/lib/logger";
 import { errorResponse } from "@/shared/lib/responses";
@@ -51,22 +54,43 @@ export interface TrafficStreamOptions {
   now?: () => number;
 }
 
-/** 허브의 조회 한 번(들어온 요청 없이 시작되는 호출 — 바퀴마다 새 추적 ID 의 범위: 호출과 실패 로그 줄이 그 값, 구독자의 값을 물려받지 않는다) — 설정을 그때 읽는다(비었거나 주소가 http(s) 가 아니면 not_configured · 부르지 않는다). 실패는 앱 로그 1줄. */
+/** 허브의 조회 한 번(들어온 요청 없이 시작되는 호출 — 바퀴마다 새 추적 ID 의 범위: 호출과 실패 로그 줄이 그 값, 구독자의 값을 물려받지 않는다) — 설정을 그때 읽는다(비었거나 주소가 http(s) 가 아니면 not_configured · 부르지 않는다). 실패는 앱 로그 1줄.
+ * 컨테이너(자원 지표)는 따로의 범위에서 나란히 부른다 — 지도의 결과를 기다리게 하거나 바꾸지 않는다(지도가 실패하면 지도의 실패 그대로). */
 async function loadTrafficMap(range: TrafficMapRange): Promise<UpstreamResult<TrafficMapView>> {
+  const [snapshot, containers] = await Promise.all([
+    runWithRequestId(newRequestId(), async () => {
+      const config = readServerConfig();
+      let result: UpstreamResult<TrafficMapSnapshot>;
+      if (!isHttpBaseUrl(config.observeUrl) || config.observeSecret.length === 0) {
+        result = upstreamFailure("not_configured");
+      } else {
+        const client = createTrafficMapClient({ baseUrl: config.observeUrl, secret: config.observeSecret, fetch: (input, init) => fetch(input, init) });
+        const window = trafficMapWindow(range, Date.now());
+        result = await client.trafficMap(window.from, window.to);
+      }
+      const failureLogLine = upstreamFailureLogLine("traffic", "map", result);
+      if (failureLogLine !== null) void log(currentRequestId(), failureLogLine, "warning");
+      return result;
+    }),
+    loadTrafficContainers(),
+  ]);
+  return snapshot.ok ? { ok: true, value: buildTrafficMapView(snapshot.value, containers) } : snapshot;
+}
+
+/** 서버마다의 컨테이너(관측 서버 `GET /metrics/latest`) — 바퀴마다 새 추적 ID 의 범위 · 실패는 앱 로그 1줄(`cell=containers`) · 던지지 않는다(던지면 받지 못함으로). */
+async function loadTrafficContainers(): Promise<TrafficContainerSnapshot> {
   return runWithRequestId(newRequestId(), async () => {
-    const config = readServerConfig();
-    let result: UpstreamResult<TrafficMapView>;
-    if (!isHttpBaseUrl(config.observeUrl) || config.observeSecret.length === 0) {
-      result = upstreamFailure("not_configured");
-    } else {
-      const client = createTrafficMapClient({ baseUrl: config.observeUrl, secret: config.observeSecret, fetch: (input, init) => fetch(input, init) });
-      const window = trafficMapWindow(range, Date.now());
-      const snapshot = await client.trafficMap(window.from, window.to);
-      result = snapshot.ok ? { ok: true, value: buildTrafficMapView(snapshot.value) } : snapshot;
+    try {
+      const config = readServerConfig();
+      const client = createResourceMetricsClient({ baseUrl: config.observeUrl, secret: config.observeSecret, fetch: (input, init) => fetch(input, init) });
+      const result = await client.latest();
+      const failureLogLine = upstreamFailureLogLine("traffic", "containers", result);
+      if (failureLogLine !== null) void log(currentRequestId(), failureLogLine, "warning");
+      return trafficContainerSnapshotOf(result, new Date().toISOString());
+    } catch {
+      void log(currentRequestId(), "screen:traffic cell=containers upstream=unreachable", "warning");
+      return { ok: false, reason: "unreachable" };
     }
-    const failureLogLine = upstreamFailureLogLine("traffic", "map", result);
-    if (failureLogLine !== null) void log(currentRequestId(), failureLogLine, "warning");
-    return result;
   });
 }
 

@@ -156,13 +156,14 @@ describe("쪽 · 내비게이션 · 기간", () => {
     expect(nav).toMatch(/href="\/traffic\?range=5m" aria-current="page"/);
     const longer = await renderPage({ range: "24h" });
     expect(longer).toMatch(/href="\/traffic\?range=24h" aria-current="page"/);
-    const url = new URL(networkFetch.mock.calls.at(-1)![0]);
+    const url = new URL(networkFetch.mock.calls.map(([input]) => String(input)).filter((input) => new URL(input).pathname === "/traffic/map").at(-1)!);
     expect(Date.parse(url.searchParams.get("to")!) - Date.parse(url.searchParams.get("from")!)).toBe(24 * 60 * 60_000);
   });
 
   it("관측 서버는 한 번 — 첫 그림은 허브의 snapshot", async () => {
     await renderPage();
-    expect(networkFetch).toHaveBeenCalledTimes(1);
+    // 지도 한 번 + 그림의 컨테이너(자원 지표) 한 번
+    expect(networkFetch.mock.calls.map(([input]) => new URL(String(input)).pathname).sort()).toEqual(["/metrics/latest", "/traffic/map"]);
   });
 });
 

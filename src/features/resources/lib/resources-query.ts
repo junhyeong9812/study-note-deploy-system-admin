@@ -33,6 +33,8 @@ export const RESOURCE_SERVER_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,62}$/;
 
 /** 관측 서버 `GET /metrics/series` 의 container name 꼴(observe MetricController.kt:213 CONTAINER_NAME) — 자리 이름을 뗀 이름. */
 export const RESOURCE_CONTAINER_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+/** compose 프로젝트 이름의 꼴(도커 compose 가 받는 이름 — 소문자 · 숫자 · `-` · `_`, 첫 글자는 소문자나 숫자). 자원 지표의 project 가 이 꼴이 아니면 null. */
+export const RESOURCE_COMPOSE_PROJECT_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 export interface ContainerSelection {
   server: string;

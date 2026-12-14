@@ -42,7 +42,7 @@
  * - 첫 점의 at 은 from 보다 최대 5분 앞설 수 있다(5분 평균의 구간 시작 — §15.1). 이 클라이언트는 그 점을 버리지 않는다.
  * containers: server 가 요청과 같음 · from · to 는 시각 · containers 는 배열, 줄마다 name(꼴) · last_seen_at(시각). */
 import type { FetchLike, TimeoutSignalFactory } from "@/features/auth/lib/types";
-import { RESOURCE_CONTAINER_NAME_PATTERN, RESOURCE_SERVER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
+import { RESOURCE_COMPOSE_PROJECT_PATTERN, RESOURCE_CONTAINER_NAME_PATTERN, RESOURCE_SERVER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
 import { withCallerService } from "@/shared/lib/caller-service";
 import { withRequestId } from "@/shared/lib/request-scope";
 import { parseIsoUtc } from "@/shared/lib/query-input";
@@ -61,8 +61,6 @@ export const RESOURCE_SERIES_MAXIMUM_POINTS = 500;
 export const RESOURCE_SERIES_MAXIMUM_RANGE_MILLISECONDS = 31 * 24 * 60 * 60 * 1000;
 /** 응답 본문 상한(1 MiB) — 서버 셋 · 컨테이너 50개(§10.2) · 점 500개 × 값 20칸이 넉넉히 든다. */
 export const RESOURCE_RESPONSE_MAXIMUM_BYTES = 1_048_576;
-/** compose 프로젝트 이름의 꼴(도커 compose 가 받는 이름 — 소문자 · 숫자 · `-` · `_`, 첫 글자는 소문자나 숫자). 이 꼴이 아니면 project 는 null. */
-export const RESOURCE_COMPOSE_PROJECT_PATTERN = /^[a-z0-9][a-z0-9_-]{0,62}$/;
 
 export const RESOURCE_SCOPES = ["host", "container", "gpu"] as const;
 export type ResourceScope = (typeof RESOURCE_SCOPES)[number];
