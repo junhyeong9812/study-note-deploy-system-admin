@@ -9,7 +9,7 @@ import type { ContainerChip, OutsideNode, ServerBox, ServerMapLine, ServiceGroup
 
 export const FIGURE_MARGIN = 16;
 export const OUTSIDE_NODE_WIDTH = 150;
-export const BOX_WIDTH = 256;
+export const BOX_WIDTH = 276;
 export const BOX_PADDING = 10;
 export const BOX_HEADER_HEIGHT = 30;
 export const GROUP_HEADER_HEIGHT = 24;
@@ -174,7 +174,8 @@ export function layoutTrafficFigure(map: TrafficServerMap, lines: readonly Serve
   // 2. 세로의 자리(상대 — 위의 길은 나중에 더한다)
   const rects = new Map<string, Rect>();
   const placedBoxes: PlacedBox[] = map.boxes.map((box) => {
-    let y = BOX_HEADER_HEIGHT + (box.unreadableContainers.length > 0 ? 16 : 0);
+    const groupsTop = BOX_HEADER_HEIGHT + (box.unreadableContainers.length > 0 ? 16 : 0);
+    let y = groupsTop;
     const groups: PlacedGroup[] = box.groups.map((group) => {
       const chips = group.containers ?? [];
       const content = GROUP_HEADER_HEIGHT + (group.containers === null || chips.length === 0 ? EMPTY_GROUP_BODY : chips.length * (CHIP_HEIGHT + CHIP_GAP)) + 6;
@@ -192,7 +193,7 @@ export function layoutTrafficFigure(map: TrafficServerMap, lines: readonly Serve
       y += height + GROUP_GAP;
       return placed;
     });
-    return { box, x: 0, y: 0, width: BOX_WIDTH, height: Math.max(y - GROUP_GAP + BOX_PADDING, BOX_HEADER_HEIGHT + EMPTY_GROUP_BODY + BOX_PADDING), groups };
+    return { box, x: 0, y: 0, width: BOX_WIDTH, height: groups.length === 0 ? groupsTop + EMPTY_GROUP_BODY + BOX_PADDING : y - GROUP_GAP + BOX_PADDING, groups };
   });
   let outsideY = BOX_HEADER_HEIGHT;
   const placedOutside: PlacedOutsideNode[] = map.outsideNodes.map((node) => {

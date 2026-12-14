@@ -106,6 +106,9 @@ function TrafficServerFigure({ layout }: { layout: TrafficFigureLayout }) {
             {box.unreadableContainers.length > 0 && (
               <text className={styles.unreadableText} x={x + 12} y={y + 38}>{`통신 못 읽음: ${box.unreadableContainers.join(", ")}`}</text>
             )}
+            {groups.length === 0 && (
+              <text className={styles.groupEmpty} x={x + 12} y={y + (box.unreadableContainers.length > 0 ? 58 : 42)}>컨테이너 정보 없음</text>
+            )}
             {groups.map(({ group, x: groupX, y: groupY, width: groupWidth, height: groupHeight, chips }) => (
               <g key={group.key} data-service-group={group.key} data-service={group.service ?? ""}>
                 <rect className={group.service === null ? styles.groupOther : styles.group} x={groupX} y={groupY} width={groupWidth} height={groupHeight} rx={6} />
