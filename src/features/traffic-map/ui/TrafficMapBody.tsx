@@ -1,12 +1,14 @@
-/** 통신 지도의 본문(상태 → 그림 · 표 · 알림) — 서버에서도 브라우저에서도 그린다(훅 없음). 브라우저 조각(TrafficMapLive)이 닿는 파일이라
- * 서버 모듈 · 클라이언트 · 설정 · fetch 를 값으로 가져오지 않는다. 시각은 KST(formatKoreanLogTime).
+/** 통신 지도의 본문(상태 → 그림 · 표 · 알림) — 서버에서도 브라우저에서도 그린다(브라우저 조각 TrafficMapLive 아래에서만 그려진다 — 그림의 "헬스 확인 보기"만 훅을 쓴다).
+ * 브라우저 조각이 닿는 파일이라 서버 모듈 · 클라이언트 · 설정 · fetch 를 값으로 가져오지 않는다. 시각은 KST(formatKoreanLogTime).
  * 모름과 0 을 가른다: 선의 요청 수 · 채움은 formatEdgeCount · completeness 로("아직 모름"은 0건이라 하지 않는다) · 수집이 밀린 서버 · 채우는 중인 선 ·
  * 읽지 못한 구간이 있는 서버는 글로(role=note) · 잃은 순번(그 서버의 누적 — 이 기간의 것인지 모른다)은 따로 한 줄 · 끊기면 "끊김 — 다시 붙는 중",
  * 다시 붙은 직후(새 지도 전)는 "다시 붙음 — 새 값을 기다리는 중", 둘 다 "아래 값은 <시각> 의 것입니다" · 깨진 사건의 수.
- * 그림(svg)은 꾸밈(aria-hidden) — 같은 값을 표 둘("통신 선" · "수집 상태")로 읽는다. 마디는 서비스 이름(관측 서버의 선에 서버 칸이 없다).
- * 의존의 선(⑬ T9d): 통신의 원과 따로 "의존 연결" 절 안에 두 줄짜리 그림(윗줄 서비스 셋 — 그 기간의 통신과 무관하게 늘 · 아랫줄 의존 다섯 ·
- * 서비스 → 의존의 가는 짧은 점선 2 3 — 통신의 "덜 채워짐" 6 4 와 다르다)과 표 "의존 연결"(서비스 · 의존 · 상태 · 걸린 시간 · 까닭 · 확인한 때).
+ * 그림(svg)은 꾸밈(aria-hidden) — 같은 값을 표 둘("통신 선" · "수집 상태")로 읽는다. 그림은 서버 상자 ⊃ 서비스 묶음 ⊃ 컨테이너 칩(traffic-server-boxes · 자리는
+ * traffic-figure-layout) — 선이 없는 기간에도 서버 상자는 그린다(컨테이너는 지금의 값이다).
+ * 의존의 선(⑬ T9d): 통신의 그림과 따로 "의존 연결" 절 안에 두 줄짜리 그림(윗줄 서비스 셋 — 그 기간의 통신과 무관하게 늘 · 아랫줄 의존 다섯 ·
+ * 서비스 → 의존의 가는 짧은 점선 2 3 — 통신의 "덜 채워짐" 긴 점선 10 5 와 다르다)과 표 "의존 연결"(서비스 · 의존 · 상태 · 걸린 시간 · 까닭 · 확인한 때).
  * 지금의 상태다 — 고른 기간과 무관. 서비스가 준 detail 은 그리지 않는다(흐름에 없다). */
+import { useState } from "react";
 import { formatKoreanLogTime } from "@/features/logs/ui/LogTable";
 import logStyles from "@/features/logs/ui/LogSearchScreen.module.css";
 import { TRAFFIC_MAP_RANGE_LABELS, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
@@ -18,9 +20,13 @@ import type { TrafficMapStreamState } from "@/features/traffic-map/lib/traffic-m
 import {
   formatEdgeCount, formatErrorRate, formatMilliseconds, formatQuantile, type EdgeCompleteness, type TrafficMapEdgeView, type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
+import { layoutTrafficFigure, type TrafficFigureLayout } from "@/features/traffic-map/lib/traffic-figure-layout";
+import {
+  buildTrafficServerMap, type ContainerChipKind, type OutsideNodeKind, type ServerBox, type ServerMapLine, type ServerMapLineTone,
+} from "@/features/traffic-map/lib/traffic-server-boxes";
 import styles from "@/features/traffic-map/ui/TrafficMap.module.css";
 import parts from "@/shared/ui/screen-parts.module.css";
-import type { UpstreamFailure } from "@/shared/lib/upstream-result";
+import { UPSTREAM_FAILURE_MESSAGES, type UpstreamFailure } from "@/shared/lib/upstream-result";
 
 export interface TrafficMapBodyProps {
   range: TrafficMapRange;
@@ -59,60 +65,125 @@ function TrafficName({ name, known }: { name: string; known: boolean }) {
   return <>{name}{!known && <span className={styles.outsideName}> (목록 밖)</span>}</>;
 }
 
-const FIGURE_SIZE = 480;
-const FIGURE_RADIUS = 180;
-const NODE_RADIUS = 34;
+/** 선의 굵기(px) — 모델의 굵기 0~3. 헬스는 늘 가장 가늘다. */
+const LINE_STROKE_WIDTHS = [1.5, 2.75, 4.25, 6] as const;
+/** 덜 채워진 선(채우는 중 · 아직 모름) — 긴 점선(의존 연결의 짧은 점선 2 3 과 다르다). */
+const INCOMPLETE_DASH = "10 5";
+const LINE_TONE_CLASSES: Readonly<Record<ServerMapLineTone, string>> = { normal: styles.edgeNormal, warning: styles.edgeWarning, danger: styles.edgeDanger };
+const CHIP_KIND_CLASSES: Readonly<Record<ContainerChipKind, string>> = {
+  running: styles.chipRunning, idle_slot: styles.chipIdle, stopped: styles.chipStopped, unknown: styles.chipUnknown,
+};
+const OUTSIDE_NODE_NOTES: Readonly<Record<OutsideNodeKind, string | null>> = { entry: null, ambiguous_server: "서버를 가르지 못함", unknown_server: "서버를 모름" };
+const ARROW_TONES = ["normal", "warning", "danger", "health"] as const;
 
-/** 마디를 원 위에 고르게 놓고, 선은 부른 쪽 → 받는 쪽의 굽은 선(같은 두 마디의 갈래는 굽은 정도로 가른다). 덜 채워진 선은 점선. */
-function TrafficFigure({ view }: { view: TrafficMapView }) {
-  const center = FIGURE_SIZE / 2;
-  const positions = new Map(view.nodes.map((name, index) => {
-    const angle = (2 * Math.PI * index) / view.nodes.length - Math.PI / 2;
-    return [name, { x: center + FIGURE_RADIUS * Math.cos(angle), y: center + FIGURE_RADIUS * Math.sin(angle) }] as const;
-  }));
-  const pairCounts = new Map<string, number>();
+function arrowId(line: ServerMapLine): string {
+  return `traffic-arrow-${line.trafficClass === "health" ? "health" : line.tone}`;
+}
+
+function staleText(box: ServerBox): string {
+  return box.staleMinutes === null ? "오래된 값" : `${box.staleMinutes}분 전 값`;
+}
+
+/** 그림(꾸밈 — aria-hidden): 서버 상자 ⊃ 서비스 묶음 ⊃ 컨테이너 칩 · 상자 밖 마디(바깥 · 엣지 · 서버를 정하지 못한 이름) · 묶음 사이의 선(굵기 = 요청 수 · 색 = 오류율 ·
+ * 덜 채워진 선은 긴 점선 · 선 위의 글은 표와 같은 꼴). 같은 값은 아래 표에 있다. 테스트 · 도구가 잡도록 data 속성을 둔다. */
+function TrafficServerFigure({ layout }: { layout: TrafficFigureLayout }) {
   return (
-    <svg className={styles.figure} viewBox={`0 0 ${FIGURE_SIZE} ${FIGURE_SIZE}`} aria-hidden="true" focusable="false">
-      <defs>
-        <marker id="traffic-arrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-          <path className={styles.arrow} d="M 0 0 L 10 5 L 0 10 z" />
-        </marker>
-      </defs>
-      {view.edges.map((edge) => {
-        const from = positions.get(edge.caller)!;
-        const to = positions.get(edge.service)!;
-        const pair = `${edge.caller}→${edge.service}`;
-        const order = pairCounts.get(pair) ?? 0;
-        pairCounts.set(pair, order + 1);
-        const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-        const bend = 24 + order * 18;
-        const control = { x: (from.x + to.x) / 2 - ((to.y - from.y) / length) * bend, y: (from.y + to.y) / 2 + ((to.x - from.x) / length) * bend };
-        // 끝을 마디의 테두리까지 당긴다
-        const toward = (point: { x: number; y: number }, target: { x: number; y: number }) => {
-          const distance = Math.hypot(target.x - point.x, target.y - point.y) || 1;
-          return { x: point.x + ((target.x - point.x) / distance) * NODE_RADIUS, y: point.y + ((target.y - point.y) / distance) * NODE_RADIUS };
-        };
-        const start = toward(from, control);
-        const end = toward(to, control);
-        const incomplete = edge.completeness !== "settled";
-        return (
-          <path key={`${pair}:${edge.trafficClass}`} data-edge={`${pair}:${edge.trafficClass}`}
-            className={`${styles.edge} ${incomplete ? styles.edgeIncomplete : ""}`} {...(incomplete ? { strokeDasharray: "6 4" } : {})}
-            d={`M ${start.x.toFixed(1)} ${start.y.toFixed(1)} Q ${control.x.toFixed(1)} ${control.y.toFixed(1)} ${end.x.toFixed(1)} ${end.y.toFixed(1)}`}
-            markerEnd="url(#traffic-arrow)" />
-        );
-      })}
-      {view.nodes.map((name) => {
-        const { x, y } = positions.get(name)!;
-        return (
-          <g key={name}>
-            <circle className={`${styles.node} ${view.edges.some((edge) => (edge.caller === name && !edge.callerKnown) || (edge.service === name && !edge.serviceKnown)) ? styles.nodeOutside : ""}`}
-              cx={x.toFixed(1)} cy={y.toFixed(1)} r={NODE_RADIUS} />
-            <text className={styles.nodeName} x={x.toFixed(1)} y={y.toFixed(1)}>{name}</text>
+    <div className={styles.figureScroller}>
+      <svg className={styles.figure} data-traffic-figure="" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}
+        aria-hidden="true" focusable="false">
+        <defs>
+          {ARROW_TONES.map((tone) => (
+            <marker key={tone} id={`traffic-arrow-${tone}`} viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto">
+              <path className={styles[`arrow_${tone}`]} d="M 0 0 L 10 5 L 0 10 z" />
+            </marker>
+          ))}
+        </defs>
+        {layout.boxes.map(({ box, x, y, width, height, groups }) => (
+          <g key={box.server} data-server-box={box.server} data-server-stale={box.stale ? "true" : "false"} className={box.stale ? styles.serverBoxStale : undefined}>
+            <rect className={styles.serverBox} x={x} y={y} width={width} height={height} rx={10} />
+            <text className={styles.serverName} x={x + 12} y={y + 19}>{box.label}</text>
+            {box.stale && <text className={styles.serverStale} x={x + width - 12} y={y + 19} textAnchor="end">{staleText(box)}</text>}
+            {box.unreadableContainers.length > 0 && (
+              <text className={styles.unreadableText} x={x + 12} y={y + 38}>{`통신 못 읽음: ${box.unreadableContainers.join(", ")}`}</text>
+            )}
+            {groups.map(({ group, x: groupX, y: groupY, width: groupWidth, height: groupHeight, chips }) => (
+              <g key={group.key} data-service-group={group.key} data-service={group.service ?? ""}>
+                <rect className={group.service === null ? styles.groupOther : styles.group} x={groupX} y={groupY} width={groupWidth} height={groupHeight} rx={6} />
+                <text className={styles.groupName} x={groupX + 8} y={groupY + 16}>{group.service ?? "그 밖"}</text>
+                {group.containers === null && <text className={styles.groupEmpty} x={groupX + 8} y={groupY + 37}>컨테이너 정보 없음</text>}
+                {chips.map(({ chip, x: chipX, y: chipY, width: chipWidth, height: chipHeight, text, fullText }) => (
+                  <g key={chip.name} data-container={chip.name} data-container-kind={chip.kind} data-container-state={chip.state ?? ""}
+                    data-container-unreadable={chip.unreadable ? "true" : "false"}>
+                    <rect className={`${styles.chip} ${CHIP_KIND_CLASSES[chip.kind]}`} x={chipX} y={chipY} width={chipWidth} height={chipHeight} rx={4}
+                      {...(chip.kind === "idle_slot" ? { strokeDasharray: "3 2" } : {})} />
+                    <text className={`${styles.chipText} ${chip.unreadable ? styles.chipTextUnreadable : ""}`} x={chipX + 6} y={chipY + chipHeight / 2}>
+                      {text !== fullText && <title>{fullText}</title>}
+                      {text}
+                    </text>
+                  </g>
+                ))}
+              </g>
+            ))}
           </g>
-        );
-      })}
-    </svg>
+        ))}
+        {layout.outsideNodes.map(({ node, x, y, width, height }) => (
+          <g key={node.key} data-outside-node={node.key} data-outside-kind={node.kind}>
+            <rect className={node.kind === "entry" ? styles.outsideNode : styles.outsideNodeUnknown} x={x} y={y} width={width} height={height} rx={14} />
+            <text className={styles.outsideName} x={x + 12} y={y + 18}>{node.name}</text>
+            {OUTSIDE_NODE_NOTES[node.kind] !== null && <text className={styles.outsideNote} x={x + 12} y={y + 32}>{OUTSIDE_NODE_NOTES[node.kind]}</text>}
+          </g>
+        ))}
+        {layout.lines.map(({ line, d }) => {
+          const incomplete = line.completeness !== "settled";
+          return (
+            <path key={line.key} d={d} data-edge={line.edgeKey} data-edge-server={line.server ?? ""} data-line-from={line.from.key} data-line-to={line.to.key}
+              data-line-tone={line.tone} data-line-weight={line.weight} data-line-class={line.trafficClass}
+              className={`${styles.edge} ${line.trafficClass === "health" ? styles.edgeHealth : LINE_TONE_CLASSES[line.tone]}`}
+              strokeWidth={LINE_STROKE_WIDTHS[line.weight]} {...(incomplete ? { strokeDasharray: INCOMPLETE_DASH } : {})} markerEnd={`url(#${arrowId(line)})`} />
+          );
+        })}
+        {layout.lines.map(({ line, label }) => label !== null && (
+          <text key={`${line.key}:label`} className={styles.lineLabel} data-line-label={line.key} x={label.x} y={label.y} textAnchor={label.anchor}>
+            {label.lines.map((text, index) => <tspan key={index} x={label.x} dy={index === 0 ? 0 : 12}>{text}</tspan>)}
+          </text>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+/** 그림과 그 둘레의 글 — 헬스 확인의 선은 기본으로 숨기고("헬스 확인 보기"를 켜면 흐리게, 글 없이) 숨긴 수를 알린다 · 컨테이너를 받지 못함 · 옛 관측 서버 · 컨테이너의 시각. */
+function TrafficServerMapSection({ view }: { view: TrafficMapView }) {
+  const [showHealth, setShowHealth] = useState(false);
+  const map = buildTrafficServerMap(view);
+  const healthCount = map.lines.filter((line) => line.trafficClass === "health").length;
+  const visible = showHealth ? map.lines : map.lines.filter((line) => line.trafficClass !== "health");
+  const layout = layoutTrafficFigure(map, visible);
+  return (
+    <>
+      {map.containersFailure !== null && (
+        <p className={styles.note} role="note">
+          {`컨테이너 정보를 받지 못함 — 관측 서버의 자원 지표: ${UPSTREAM_FAILURE_MESSAGES[map.containersFailure]} · 서버 상자와 서비스는 이름의 표로 그렸습니다`}
+        </p>
+      )}
+      {map.byServerMissing && view.edges.length > 0 && (
+        <p className={styles.note} role="note">
+          {`관측 서버가 선마다 받은 서버를 주지 않습니다(옛 판) — 받는 쪽의 서버는 이름으로 정했습니다${map.mergedServices.length > 0
+            ? ` · 여러 서버에 있는 ${map.mergedServices.join(", ")} 의 선은 서버마다 나누지 않고 한 곳으로 그렸습니다` : ""}`}
+        </p>
+      )}
+      {healthCount > 0 && (
+        <p className={styles.figureControls}>
+          <label className={styles.healthToggle}>
+            <input type="checkbox" checked={showHealth} onChange={(event) => setShowHealth(event.target.checked)} /> 헬스 확인 보기
+          </label>
+          {!showHealth && <span className={styles.meta}>{` 헬스 확인의 선 ${healthCount}개는 숨김`}</span>}
+        </p>
+      )}
+      <TrafficServerFigure layout={layout} />
+      <p className={styles.meta}>굵기 = 요청 수 · 색 = 오류율(주의: 0 초과 · 문제: 5% 이상) · 긴 점선 = 덜 채워짐 · 흐린 점선 칩 = 블루/그린의 쉬는 자리 · 빨간 칩 = 멈춤</p>
+      {map.containersAt !== null && <p className={styles.meta}>{`컨테이너는 ${formatKoreanLogTime(map.containersAt)} 의 값입니다 — 고른 기간과 무관합니다`}</p>}
+    </>
   );
 }
 
@@ -323,15 +394,16 @@ function MapContent({ view }: { view: TrafficMapView }) {
         </p>
       )}
       {view.edgesTruncated && <p className={styles.note} role="note">{`선이 ${view.edgeTotal}개라 요청이 많은 ${view.edges.length}개만 보입니다`}</p>}
-      {view.edges.length === 0 ? (
+      {view.edges.length === 0 && (
         <p className={parts.empty}>
           {view.delayedServers.length > 0 ? "이 기간에 받은 선이 없습니다 — 수집이 밀린 서버가 있어 아직 모를 수 있습니다"
             : missingServers.length > 0 ? "이 기간에 받은 선이 없습니다 — 읽지 못한 구간이 있는 서버가 있어 아직 모를 수 있습니다"
               : "이 기간에 지나간 요청이 없습니다"}
         </p>
-      ) : (
+      )}
+      <TrafficServerMapSection view={view} />
+      {view.edges.length > 0 && (
         <>
-          <TrafficFigure view={view} />
           <h2 className={styles.sectionTitle}>통신 선</h2>
           <EdgeTable view={view} />
         </>

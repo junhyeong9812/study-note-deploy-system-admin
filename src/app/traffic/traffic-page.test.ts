@@ -193,8 +193,9 @@ describe("선의 표 — 그림 말고 표로도 같은 값", () => {
     expect(svg).toMatch(/^<svg[^>]*aria-hidden="true"/);
     for (const name of ["front", "backend", "llm-wrapper", "observe", "edge", "alert"]) expect(svg).toContain(`>${name}</text>`);
     const lines = [...svg.matchAll(/<[a-z]+[^>]*data-edge="([^"]+)"[^>]*>/g)];
+    // 헬스 확인의 선(alert→observe)은 기본으로 그리지 않는다 — "헬스 확인 보기"를 켜야 보인다(마디의 이름은 그대로 있다)
     expect(lines.map((match) => decode(match[1]))).toEqual([
-      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream", "alert→observe:health",
+      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream",
     ]);
     const dashed = (key: string) => lines.find((match) => decode(match[1]) === key)![0].includes("stroke-dasharray");
     expect(dashed("backend→llm-wrapper:request")).toBe(true);
