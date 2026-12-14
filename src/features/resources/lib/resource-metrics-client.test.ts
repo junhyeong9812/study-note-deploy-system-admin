@@ -186,7 +186,7 @@ describe("부르기 전 거절 — 호출하지 않는다", () => {
 });
 
 describe("latest — 칸 고르기", () => {
-  it("값이 있는 서버 · GPU 서버 · 수신 없음 — 필요한 칸만(id · project · 계약 밖 칸 없음), 받은 순서 그대로", async () => {
+  it("값이 있는 서버 · GPU 서버 · 수신 없음 — 필요한 칸만(id · 계약 밖 칸 없음 · project 는 꼴이 틀리면 null), 받은 순서 그대로", async () => {
     const servers = [
       observeLatestServer("164", { gpus: [observeGpu()], containers: [observeContainer({ name: "llm-ollama", series_name: "llm-ollama", cpu_pct: 250, restarts: 4, state: "restarting" })] }),
       observeLatestServer("158", { missing: ["gpus"] }),
@@ -203,13 +203,13 @@ describe("latest — 칸 고르기", () => {
         {
           server: "164", measuredAt: javaInstantText(NOW_MILLISECONDS - 20_000), receivedAt: javaInstantText(NOW_MILLISECONDS - 19_000),
           ageMilliseconds: 19_250, stale: false, host,
-          containers: [{ name: "llm-ollama", seriesName: "llm-ollama", state: "restarting", cpuPct: 250, memUsed: 119_000_000, restarts: 4 }],
+          containers: [{ name: "llm-ollama", seriesName: "llm-ollama", state: "restarting", cpuPct: 250, memUsed: 119_000_000, restarts: 4, project: null }],
           gpus: [{ index: 0, utilPct: 12, memUsed: 9_437_184, memTotal: 8_589_934_592, tempC: 28 }], missing: [],
         },
         {
           server: "158", measuredAt: javaInstantText(NOW_MILLISECONDS - 20_000), receivedAt: javaInstantText(NOW_MILLISECONDS - 19_000),
           ageMilliseconds: 19_250, stale: false, host,
-          containers: [{ name: "front-app-green", seriesName: "front-app", state: "running", cpuPct: 0.7, memUsed: 119_000_000, restarts: 0 }],
+          containers: [{ name: "front-app-green", seriesName: "front-app", state: "running", cpuPct: 0.7, memUsed: 119_000_000, restarts: 0, project: null }],
           gpus: [], missing: ["gpus"],
         },
         { server: "9", measuredAt: null, receivedAt: null, ageMilliseconds: null, stale: true, host: null, containers: [], gpus: [], missing: [] },

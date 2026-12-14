@@ -1,5 +1,7 @@
 /** 관측 서버 지도 조회 클라이언트(순수 — 설정을 읽지 않는다).
- * `GET <OBSERVE_URL>/traffic/map?from=&to=` → `{success,data:{from, to, servers[], edges[]}}`(observe traffic/TrafficController.kt:90-113 · 185-218).
+ * `GET <OBSERVE_URL>/traffic/map?from=&to=` → `{success,data:{from, to, servers[], edges[]}}`(observe traffic/TrafficController.kt — `map` 과 그 통계 함수).
+ * 선마다의 `by_server[]`(그 선을 받은 서버마다 한 줄 — 통신 규약 4.5 의 12-13 덧붙임): 칸이 없으면 옛 관측 서버(byServer 를 두지 않는다 — 그림은 이름으로 그린다) ·
+ * 있는데 꼴이 틀리면(배열이 아님 · 한 줄이라도 틀림) 지도 전체 unparseable.
  * 헤더 `X-Observe-Secret`, 5초 기한, GET 만, redirect:"manual", no-store(getUpstream). 오류 상태는 failureForHttpStatus(원문 없음).
  * 꼴이 틀리면 전체 unparseable(0 · 빈 목록으로 메우지 않는다) — 모르는 칸은 버린다. 이름의 꼴은 관측 서버가 받는 꼴(traffic-map-view 의 패턴). */
 import type { FetchLike, TimeoutSignalFactory } from "@/features/auth/lib/types";
@@ -23,11 +25,8 @@ export interface TrafficStatusCounts {
   other: number;
 }
 
-/** 선 하나(관측 서버 `edges[]` — 서버들을 합친 (service, caller, class)). 수치는 채워진 칸만, 채우는 중인 칸의 요청 수는 fillingCount. */
-export interface TrafficMapEdge {
-  service: string;
-  caller: string;
-  trafficClass: TrafficClassName;
+/** 선의 수치(선 전체 · 서버 한 곳의 몫이 같은 꼴). 수치는 채워진 칸만, 채우는 중인 칸의 요청 수는 fillingCount. */
+export interface TrafficEdgeStatistics {
   count: number;
   status: TrafficStatusCounts;
   /** 5xx ÷ count — count 0 이면 null */
@@ -36,6 +35,20 @@ export interface TrafficMapEdge {
   p95: TrafficQuantile | null;
   maxMilliseconds: number | null;
   fillingCount: number;
+}
+
+/** 선을 받은 서버 한 곳의 몫(관측 서버 `by_server[]` 한 줄) — 그 서버가 기록한 칸만의 수치. */
+export interface TrafficEdgeServerShare extends TrafficEdgeStatistics {
+  server: string;
+}
+
+/** 선 하나(관측 서버 `edges[]` — 서버들을 합친 (service, caller, class)). */
+export interface TrafficMapEdge extends TrafficEdgeStatistics {
+  service: string;
+  caller: string;
+  trafficClass: TrafficClassName;
+  /** 받은 서버마다의 몫(서버 이름순) — 옛 관측 서버는 이 칸을 주지 않는다(그때는 칸이 없다) */
+  byServer?: TrafficEdgeServerShare[];
 }
 
 /** 서버 하나의 수신 상태(관측 서버 `servers[]`). */
@@ -95,11 +108,9 @@ function parseStatus(value: unknown): TrafficStatusCounts | null {
   return { "2xx": value["2xx"] as number, "3xx": value["3xx"] as number, "4xx": value["4xx"] as number, "5xx": value["5xx"] as number, other: value.other as number };
 }
 
-function parseEdge(row: unknown): TrafficMapEdge | null {
-  if (!isRecord(row)) return null;
-  const { service, caller, class: trafficClass, count, error_rate: errorRate, max_ms: maxMilliseconds, filling_count: fillingCount } = row;
-  if (!isMatching(service, TRAFFIC_NAME_PATTERN) || !isMatching(caller, TRAFFIC_NAME_PATTERN)) return null;
-  if (typeof trafficClass !== "string" || !(TRAFFIC_CLASS_NAMES as readonly string[]).includes(trafficClass)) return null;
+/** 수치 칸(count · status · error_rate · p50 · p95 · max_ms · filling_count) — 틀리면 null. */
+function parseStatistics(row: Record<string, unknown>): TrafficEdgeStatistics | null {
+  const { count, error_rate: errorRate, max_ms: maxMilliseconds, filling_count: fillingCount } = row;
   if (!isNonNegativeInteger(count) || !isNonNegativeInteger(fillingCount)) return null;
   if (errorRate !== null && !(typeof errorRate === "number" && errorRate >= 0 && errorRate <= 1)) return null;
   if (maxMilliseconds !== null && !isNonNegativeInteger(maxMilliseconds)) return null;
@@ -107,10 +118,26 @@ function parseEdge(row: unknown): TrafficMapEdge | null {
   const p50 = parseQuantile(row.p50);
   const p95 = parseQuantile(row.p95);
   if (status === null || p50 === undefined || p95 === undefined) return null;
-  return {
-    service, caller, trafficClass: trafficClass as TrafficClassName, count, status, errorRate: errorRate as number | null, p50, p95,
-    maxMilliseconds: maxMilliseconds as number | null, fillingCount,
-  };
+  return { count, status, errorRate: errorRate as number | null, p50, p95, maxMilliseconds: maxMilliseconds as number | null, fillingCount };
+}
+
+function parseServerShare(row: unknown): TrafficEdgeServerShare | null {
+  if (!isRecord(row) || !isMatching(row.server, TRAFFIC_SERVER_NAME_PATTERN)) return null;
+  const statistics = parseStatistics(row);
+  return statistics === null ? null : { server: row.server, ...statistics };
+}
+
+function parseEdge(row: unknown): TrafficMapEdge | null {
+  if (!isRecord(row)) return null;
+  const { service, caller, class: trafficClass, by_server: byServerRows } = row;
+  if (!isMatching(service, TRAFFIC_NAME_PATTERN) || !isMatching(caller, TRAFFIC_NAME_PATTERN)) return null;
+  if (typeof trafficClass !== "string" || !(TRAFFIC_CLASS_NAMES as readonly string[]).includes(trafficClass)) return null;
+  const statistics = parseStatistics(row);
+  if (statistics === null) return null;
+  const edge: TrafficMapEdge = { service, caller, trafficClass: trafficClass as TrafficClassName, ...statistics };
+  if (byServerRows === undefined) return edge;   // 옛 관측 서버 — 칸이 없다
+  const byServer = Array.isArray(byServerRows) ? parseAll(byServerRows, parseServerShare) : null;
+  return byServer === null ? null : { ...edge, byServer };
 }
 
 function parseServer(row: unknown): TrafficMapServer | null {
