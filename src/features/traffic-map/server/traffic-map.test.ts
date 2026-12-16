@@ -168,6 +168,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** 관측 서버 `/traffic/map` 으로 간 호출만 — 같은 바퀴에 그림의 컨테이너(`/metrics/latest`)도 부른다. */
+function mapCalls() {
+  return upstreamFetch.mock.calls.filter(([input]) => new URL(String(input)).pathname === "/traffic/map");
+}
+
 describe("세션이 먼저", () => {
   it("세션이 없으면 401 JSON · 관측 서버를 부르지 않는다 · 구독하지 않는다", async () => {
     setSession(null);
@@ -218,8 +223,8 @@ describe("흐름의 머리와 사건", () => {
   it("관측 서버를 부르는 법 — GET /traffic/map · 기간 5분(지금까지) · X-Observe-Secret 하나 · no-store", async () => {
     const before = Date.now();
     await reader(await trafficStreamResponse(streamRequest(), { dependencyHub: quietDependencyHub() })).until(2);
-    expect(upstreamFetch).toHaveBeenCalledTimes(1);
-    const [input, init] = upstreamFetch.mock.calls[0];
+    expect(mapCalls()).toHaveLength(1);
+    const [input, init] = mapCalls()[0];
     const url = new URL(input);
     expect(url.pathname).toBe("/traffic/map");
     const from = Date.parse(url.searchParams.get("from")!);
@@ -235,7 +240,7 @@ describe("흐름의 머리와 사건", () => {
     ["?range=1h&range=24h", "5m", 5 * MINUTE]] as const)("기간 %s → %s(틀리면 기본값 — 거절하지 않는다)", async (search, range, width) => {
     const [{ event }] = mapEventsOf(await reader(await trafficStreamResponse(streamRequest(search), { dependencyHub: quietDependencyHub() })).until(2));
     expect(event.range).toBe(range);
-    const url = new URL(upstreamFetch.mock.calls[0][0]);
+    const url = new URL(mapCalls()[0][0]);
     expect(Date.parse(url.searchParams.get("to")!) - Date.parse(url.searchParams.get("from")!)).toBe(width);
   });
 });
@@ -245,7 +250,7 @@ describe("여러 연결 — 관측 서버의 조회는 주기당 한 번", () =>
     const screen = await loadTrafficMapScreen({});
     const streams = await Promise.all([0, 1, 2].map(async () => reader(await trafficStreamResponse(streamRequest(), { dependencyHub: quietDependencyHub() }))));
     const events = await Promise.all(streams.map(async (stream) => mapEventsOf(await stream.until(2))[0].event));
-    expect(upstreamFetch).toHaveBeenCalledTimes(1);
+    expect(mapCalls()).toHaveLength(1);
     for (const event of events) expect(event.sequence).toBe(screen.initial.sequence);
     expect(screen.range).toBe("5m");
   });
@@ -254,7 +259,7 @@ describe("여러 연결 — 관측 서버의 조회는 주기당 한 번", () =>
     await reader(await trafficStreamResponse(streamRequest("?range=1h"), { dependencyHub: quietDependencyHub() })).until(2);
     await reader(await trafficStreamResponse(streamRequest("?range=1h"), { dependencyHub: quietDependencyHub() })).until(2);
     await reader(await trafficStreamResponse(streamRequest("?range=24h"), { dependencyHub: quietDependencyHub() })).until(2);
-    expect(upstreamFetch).toHaveBeenCalledTimes(2);
+    expect(mapCalls()).toHaveLength(2);
   });
 
   it("관측 서버가 실패하면 — 사건의 map 은 고정 글자의 실패(원문 · 주소 없음) · 앱 로그는 조회마다 1줄(연결 수만큼이 아니다)", async () => {

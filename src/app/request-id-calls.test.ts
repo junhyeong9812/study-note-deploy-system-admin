@@ -415,7 +415,7 @@ describe("들어온 요청 없이 시작되는 호출 — 호출마다 새 ID ·
   it("통신 지도의 허브 — 구독자의 요청 안에서 깨워도(snapshot) 새 값 · 실패 로그 줄도", async () => {
     const subscriberHeaders = new Headers({ "x-request-id": SUBSCRIBER_ID });
     await inRequest(subscriberHeaders, () => defaultTrafficMapHub().snapshot("5m"));
-    expect(recorder.calls).toHaveLength(1);
+    expect(recorder.calls).toHaveLength(2);   // 지도 + 컨테이너(자원 지표) — 따로의 새 값
     expect(consoleLines.length, "실패 로그 줄(빈 검사)").toBeGreaterThan(0);
     expectHubIds(recorder.calls, consoleLines, "통신 지도의 허브");
   });
@@ -425,7 +425,7 @@ describe("들어온 요청 없이 시작되는 호출 — 호출마다 새 ID ·
     await inRequest(subscriberHeaders, () => defaultTrafficMapHub().snapshot("5m"));
     defaultTrafficMapHub().clear();
     await inRequest(subscriberHeaders, () => defaultTrafficMapHub().snapshot("5m"));
-    expect(recorder.calls).toHaveLength(2);
+    expect(recorder.calls).toHaveLength(4);   // 바퀴마다 지도 + 컨테이너
     expectHubIds(recorder.calls, consoleLines, "통신 지도의 허브 두 바퀴");
   });
 

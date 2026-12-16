@@ -179,24 +179,25 @@ function segmentsCross(first: Segment, second: Segment): boolean {
 const endpointsOf = (key: string) => key.split("→");
 
 describe("R2 통신의 그림에는 의존이 없다(앞 판 22200cc 의 꼴)", () => {
-  it("통신의 svg 에 의존의 노드 · 선 · 클래스 · 2 3 · 의존의 이름이 0 · viewBox 는 의존 때문에 늘지 않는다(0 0 480 480)", async () => {
+  it("통신의 svg 에 의존의 노드 · 선 · 클래스 · 2 3 · 의존의 이름이 0 · viewBox 는 의존 때문에 늘지 않는다(의존이 없을 때와 같다)", async () => {
     const svg = trafficFigureOf(await renderBody());
     expect(svg).not.toMatch(/data-dependency/);
     expect(svg).not.toMatch(/_dependency/);
     expect(svg).not.toContain('stroke-dasharray="2 3"');
     for (const name of DEPENDENCY_NAMES_IN_ORDER) expect(svg).not.toContain(`>${name}</text>`);
-    expect(/viewBox="([^"]+)"/.exec(svg)?.[1]).toBe("0 0 480 480");
+    // 그림의 크기는 서버 상자 · 선의 수로 정해진다(고정 480 이 아니다) — 의존이 없을 때의 그림과 viewBox 까지 같다
+    expect(/viewBox="([^"]+)"/.exec(trafficFigureOf(await renderBody({ dependencies: null })))?.[1]).toBe(/viewBox="([^"]+)"/.exec(svg)?.[1]);
     expect(trafficFigureOf(await renderBody({ dependencies: null }))).toBe(svg);   // 의존이 있든 없든 같은 그림
   });
 
-  it("통신의 선은 지금과 같다 — data-edge 다섯 · 덜 채워진 것만 6 4", async () => {
+  it("통신의 선은 지금과 같다 — data-edge 넷(헬스는 기본으로 숨김) · 덜 채워진 것만 긴 점선 10 5", async () => {
     const svg = trafficFigureOf(await renderBody());
     const edges = [...svg.matchAll(/<[a-z]+[^>]*data-edge="([^"]+)"[^>]*>/g)];
     expect(edges.map((match) => decode(match[1])).sort()).toEqual([
-      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream", "alert→observe:health",
+      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream",
     ].sort());
     expect(edges.find((match) => decode(match[1]) === "edge→front:request")![0]).not.toContain("stroke-dasharray");
-    expect(edges.find((match) => decode(match[1]) === "front→backend:request")![0]).toContain('stroke-dasharray="6 4"');
+    expect(edges.find((match) => decode(match[1]) === "front→backend:request")![0]).toContain('stroke-dasharray="10 5"');
   });
 });
 

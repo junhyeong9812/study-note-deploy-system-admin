@@ -156,13 +156,14 @@ describe("쪽 · 내비게이션 · 기간", () => {
     expect(nav).toMatch(/href="\/traffic\?range=5m" aria-current="page"/);
     const longer = await renderPage({ range: "24h" });
     expect(longer).toMatch(/href="\/traffic\?range=24h" aria-current="page"/);
-    const url = new URL(networkFetch.mock.calls.at(-1)![0]);
+    const url = new URL(networkFetch.mock.calls.map(([input]) => String(input)).filter((input) => new URL(input).pathname === "/traffic/map").at(-1)!);
     expect(Date.parse(url.searchParams.get("to")!) - Date.parse(url.searchParams.get("from")!)).toBe(24 * 60 * 60_000);
   });
 
   it("관측 서버는 한 번 — 첫 그림은 허브의 snapshot", async () => {
     await renderPage();
-    expect(networkFetch).toHaveBeenCalledTimes(1);
+    // 지도 한 번 + 그림의 컨테이너(자원 지표) 한 번
+    expect(networkFetch.mock.calls.map(([input]) => new URL(String(input)).pathname).sort()).toEqual(["/metrics/latest", "/traffic/map"]);
   });
 });
 
@@ -192,8 +193,9 @@ describe("선의 표 — 그림 말고 표로도 같은 값", () => {
     expect(svg).toMatch(/^<svg[^>]*aria-hidden="true"/);
     for (const name of ["front", "backend", "llm-wrapper", "observe", "edge", "alert"]) expect(svg).toContain(`>${name}</text>`);
     const lines = [...svg.matchAll(/<[a-z]+[^>]*data-edge="([^"]+)"[^>]*>/g)];
+    // 헬스 확인의 선(alert→observe)은 기본으로 그리지 않는다 — "헬스 확인 보기"를 켜야 보인다(마디의 이름은 그대로 있다)
     expect(lines.map((match) => decode(match[1]))).toEqual([
-      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream", "alert→observe:health",
+      "front→backend:request", "edge→front:request", "backend→llm-wrapper:request", "backend→llm-wrapper:stream",
     ]);
     const dashed = (key: string) => lines.find((match) => decode(match[1]) === key)![0].includes("stroke-dasharray");
     expect(dashed("backend→llm-wrapper:request")).toBe(true);

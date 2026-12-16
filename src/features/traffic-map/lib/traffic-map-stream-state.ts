@@ -8,14 +8,15 @@
  *   (깨진 사건 · 옛 사건은 받은 것이 아니다).
  * - error: "reconnecting"(세션이 끝난 뒤는 그대로). session: "session_ended"(다시 붙지 않는다). */
 import type { Scheduler, ScheduledTask } from "@/features/auth/lib/replay-scheduler";
-import type { TrafficQuantile, TrafficStatusCounts } from "@/features/traffic-map/lib/traffic-map-client";
+import type { TrafficEdgeServerShare, TrafficQuantile, TrafficStatusCounts } from "@/features/traffic-map/lib/traffic-map-client";
 import type { TrafficDependencyStreamAction } from "@/features/traffic-map/lib/traffic-dependency-stream";
 import type { TrafficMapEvent } from "@/features/traffic-map/lib/traffic-map-hub";
 import { TRAFFIC_MAP_RANGES, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
 import {
-  TRAFFIC_CLASS_NAMES, TRAFFIC_MISSING_PATTERN, TRAFFIC_NAME_PATTERN, TRAFFIC_SERVER_NAME_PATTERN, type EdgeCompleteness, type TrafficMapEdgeView,
-  type TrafficMapServerView, type TrafficMapView,
+  TRAFFIC_CLASS_NAMES, TRAFFIC_MISSING_PATTERN, TRAFFIC_NAME_PATTERN, TRAFFIC_SERVER_NAME_PATTERN, isByServerConsistent, type EdgeCompleteness,
+  type TrafficContainerServerView, type TrafficContainerSnapshot, type TrafficContainerView, type TrafficMapEdgeView, type TrafficMapServerView, type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
+import { RESOURCE_COMPOSE_PROJECT_PATTERN, RESOURCE_CONTAINER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
 import { parseIsoUtc } from "@/shared/lib/query-input";
 import { MASKED_ADDRESS } from "@/shared/lib/upstream-reason";
 import { UPSTREAM_FAILURE_MESSAGES, upstreamFailure, type UpstreamFailure, type UpstreamFailureReason, type UpstreamResult } from "@/shared/lib/upstream-result";
@@ -74,22 +75,38 @@ function parseStatus(value: unknown): TrafficStatusCounts | null {
   return { "2xx": value["2xx"], "3xx": value["3xx"], "4xx": value["4xx"], "5xx": value["5xx"], other: value.other };
 }
 
-function parseEdge(value: unknown): TrafficMapEdgeView | null {
-  if (!isRecord(value)) return null;
-  const { service, caller, trafficClass, count, errorRate, maxMilliseconds, fillingCount, callerKnown, serviceKnown, completeness } = value;
-  if (!isName(service) || !isName(caller) || typeof trafficClass !== "string" || !(TRAFFIC_CLASS_NAMES as readonly string[]).includes(trafficClass)) return null;
+/** 선의 수치 칸(선 전체 · 서버 한 곳의 몫이 같은 꼴) — 틀리면 null. */
+function parseStatistics(value: UnknownRecord): Omit<TrafficEdgeServerShare, "server"> | null {
+  const { count, errorRate, maxMilliseconds, fillingCount } = value;
   if (!isCount(count) || !isCount(fillingCount) || !isNullable(maxMilliseconds, isCount)) return null;
   if (errorRate !== null && !(typeof errorRate === "number" && errorRate >= 0 && errorRate <= 1)) return null;
-  if (typeof callerKnown !== "boolean" || typeof serviceKnown !== "boolean") return null;
-  if (typeof completeness !== "string" || !(COMPLETENESS as readonly string[]).includes(completeness)) return null;
   const status = parseStatus(value.status);
   const p50 = parseQuantile(value.p50);
   const p95 = parseQuantile(value.p95);
   if (status === null || p50 === undefined || p95 === undefined) return null;
-  return {
-    service, caller, trafficClass: trafficClass as TrafficMapEdgeView["trafficClass"], count, status, errorRate: errorRate as number | null, p50, p95,
-    maxMilliseconds, fillingCount, callerKnown, serviceKnown, completeness: completeness as EdgeCompleteness,
+  return { count, status, errorRate: errorRate as number | null, p50, p95, maxMilliseconds, fillingCount };
+}
+
+function parseServerShare(value: unknown): TrafficEdgeServerShare | null {
+  if (!isRecord(value) || !isMasked(value.server, TRAFFIC_SERVER_NAME_PATTERN)) return null;
+  const statistics = parseStatistics(value);
+  return statistics === null ? null : { server: value.server, ...statistics };
+}
+
+function parseEdge(value: unknown): TrafficMapEdgeView | null {
+  if (!isRecord(value)) return null;
+  const { service, caller, trafficClass, callerKnown, serviceKnown, completeness } = value;
+  if (!isName(service) || !isName(caller) || typeof trafficClass !== "string" || !(TRAFFIC_CLASS_NAMES as readonly string[]).includes(trafficClass)) return null;
+  if (typeof callerKnown !== "boolean" || typeof serviceKnown !== "boolean") return null;
+  if (typeof completeness !== "string" || !(COMPLETENESS as readonly string[]).includes(completeness)) return null;
+  const statistics = parseStatistics(value);
+  if (statistics === null) return null;
+  const edge: TrafficMapEdgeView = {
+    service, caller, trafficClass: trafficClass as TrafficMapEdgeView["trafficClass"], ...statistics, callerKnown, serviceKnown, completeness: completeness as EdgeCompleteness,
   };
+  if (value.byServer === undefined) return edge;   // 옛 관측 서버 — 서버별 몫이 없다
+  const byServer = parseList(value.byServer, parseServerShare);
+  return byServer === null || !isByServerConsistent(edge, byServer) ? null : { ...edge, byServer };   // 계약의 꼴 — 관측 서버 클라이언트와 같은 규칙
 }
 
 function parseServer(value: unknown): TrafficMapServerView | null {
@@ -102,6 +119,34 @@ function parseServer(value: unknown): TrafficMapServerView | null {
   return {
     server, readProgressAt, receiveDelayed, sequenceGaps, lastReceivedAt, missing: [...missing] as string[], requestsDropped, requestsRejected, firstSeqSeen, behind,
   };
+}
+
+function parseContainer(value: unknown): TrafficContainerView | null {
+  if (!isRecord(value) || !isMasked(value.name, RESOURCE_CONTAINER_NAME_PATTERN)) return null;
+  const { project, state } = value;
+  if (!isNullable(project, (candidate): candidate is string => typeof candidate === "string" && RESOURCE_COMPOSE_PROJECT_PATTERN.test(candidate)) || !isNullable(state, (candidate): candidate is string => typeof candidate === "string")) return null;
+  return { name: value.name, project, state };
+}
+
+function parseContainerServer(value: unknown): TrafficContainerServerView | null {
+  if (!isRecord(value) || !isMasked(value.server, TRAFFIC_SERVER_NAME_PATTERN)) return null;
+  const { stale, ageMilliseconds } = value;
+  if (!isNullable(stale, (candidate): candidate is boolean => typeof candidate === "boolean")) return null;
+  if (!isNullable(ageMilliseconds, (candidate): candidate is number => typeof candidate === "number" && Number.isInteger(candidate))) return null;
+  const containers = value.containers === null ? null : parseList(value.containers, parseContainer);
+  if (containers === null && value.containers !== null) return null;
+  return { server: value.server, stale, ageMilliseconds, containers };
+}
+
+/** 자원 지표의 몫 — 받았으면 받은 시각과 서버들, 받지 못했으면 아는 까닭 하나. */
+function parseContainerSnapshot(value: unknown): TrafficContainerSnapshot | null {
+  if (!isRecord(value)) return null;
+  if (value.ok === false) {
+    return typeof value.reason === "string" && Object.hasOwn(UPSTREAM_FAILURE_MESSAGES, value.reason) ? { ok: false, reason: value.reason as UpstreamFailureReason } : null;
+  }
+  if (value.ok !== true || !isIso(value.readAt)) return null;
+  const servers = parseList(value.servers, parseContainerServer);
+  return servers === null ? null : { ok: true, readAt: value.readAt, servers };
 }
 
 /** 한 줄이라도 틀리면 null. */
@@ -126,8 +171,9 @@ function parseView(value: unknown): TrafficMapView | null {
   const delayedServers = parseList(value.delayedServers, (row) => (isMasked(row, TRAFFIC_SERVER_NAME_PATTERN) ? row : null));
   const gapServers = parseList(value.gapServers, (row) => (isRecord(row) && isMasked(row.server, TRAFFIC_SERVER_NAME_PATTERN) && isCount(row.sequenceGaps)
     ? { server: row.server, sequenceGaps: row.sequenceGaps } : null));
-  if (servers === null || edges === null || nodes === null || delayedServers === null || gapServers === null) return null;
-  return { from: value.from, to: value.to, servers, edges, edgeTotal, edgesTruncated, nodes, delayedServers, gapServers, hasFilling };
+  const containers = parseContainerSnapshot(value.containers);
+  if (servers === null || edges === null || nodes === null || delayedServers === null || gapServers === null || containers === null) return null;
+  return { from: value.from, to: value.to, servers, edges, edgeTotal, edgesTruncated, nodes, delayedServers, gapServers, hasFilling, containers };
 }
 
 /** 실패 — 받은 글은 버리고 이유 · 상태로 고정 표의 글자를 다시 만든다. */

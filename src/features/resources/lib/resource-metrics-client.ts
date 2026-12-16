@@ -28,7 +28,8 @@
  *   containers · gpus(배열|null) · missing(글자 배열|null) — 칸이 없으면 null.
  * - host 의 값 이름은 스트림 body.host 와 같다(cpu_pct · load1 · mem_total · mem_used · disk_total · disk_used · net_rx_bps · net_tx_bps · io_read_bps · io_write_bps).
  * - 컨테이너: name(필수, RESOURCE_CONTAINER_NAME_PATTERN) · series_name(있으면 같은 꼴, 없으면 seriesNameOf(name)) · state(글자|null — 모르는 낱말도 그대로) ·
- *   cpu_pct(코어 하나 = 100 — 100 을 넘을 수 있다) · mem_used · restarts. id · project 는 넘기지 않는다.
+ *   cpu_pct(코어 하나 = 100 — 100 을 넘을 수 있다) · mem_used · restarts · project(compose 프로젝트 — RESOURCE_COMPOSE_PROJECT_PATTERN 의 꼴이 아니거나 없으면 null:
+ *   통신 지도가 컨테이너를 서비스로 묶는 데 쓴다 · 자원 화면은 쓰지 않는다). id 는 넘기지 않는다.
  * - GPU: index(필수, 0~999 정수) · util_pct · mem_used · mem_total · temp_c.
  * - data.firing 은 배열|칸 없음(null = 확인하지 못함). 줄마다 server · rule · severity(글자, 필수 — 모르는 낱말도 그대로) · since(시각, 필수) ·
  *   target(글자|null) · last_value(수|null).
@@ -41,7 +42,7 @@
  * - 첫 점의 at 은 from 보다 최대 5분 앞설 수 있다(5분 평균의 구간 시작 — §15.1). 이 클라이언트는 그 점을 버리지 않는다.
  * containers: server 가 요청과 같음 · from · to 는 시각 · containers 는 배열, 줄마다 name(꼴) · last_seen_at(시각). */
 import type { FetchLike, TimeoutSignalFactory } from "@/features/auth/lib/types";
-import { RESOURCE_CONTAINER_NAME_PATTERN, RESOURCE_SERVER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
+import { RESOURCE_COMPOSE_PROJECT_PATTERN, RESOURCE_CONTAINER_NAME_PATTERN, RESOURCE_SERVER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
 import { withCallerService } from "@/shared/lib/caller-service";
 import { withRequestId } from "@/shared/lib/request-scope";
 import { parseIsoUtc } from "@/shared/lib/query-input";
@@ -98,6 +99,8 @@ export interface ContainerLatest {
   cpuPct: number | null;
   memUsed: number | null;
   restarts: number | null;
+  /** compose 프로젝트(`study-note-deploy-system-front`) — 꼴이 틀리거나 없으면 null. 해석기는 늘 채운다(다른 곳에서 만든 값에는 없을 수 있다) */
+  project?: string | null;
 }
 
 export interface GpuLatest {
@@ -316,6 +319,10 @@ function isContainerName(value: unknown): value is string {
   return typeof value === "string" && RESOURCE_CONTAINER_NAME_PATTERN.test(value);
 }
 
+function isComposeProject(value: unknown): value is string {
+  return typeof value === "string" && RESOURCE_COMPOSE_PROJECT_PATTERN.test(value);
+}
+
 function isServerName(value: unknown): value is string {
   return typeof value === "string" && RESOURCE_SERVER_NAME_PATTERN.test(value);
 }
@@ -350,11 +357,12 @@ function parseHost(value: unknown): HostValues | null {
 }
 
 function parseContainer(value: unknown): ContainerLatest {
-  const row = record(value);   // id · project 는 읽지 않는다
+  const row = record(value);   // id 는 읽지 않는다
   const name = required(row.name, isContainerName);
   return {
     name, seriesName: optional(row.series_name, isContainerName) ?? seriesNameOf(name), state: optional(row.state, isString),
     cpuPct: optional(row.cpu_pct, isNonNegativeNumber), memUsed: optional(row.mem_used, isNonNegativeNumber), restarts: optional(row.restarts, isNonNegativeInteger),
+    project: isComposeProject(row.project) ? row.project : null,   // 꼴이 틀려도 전체를 버리지 않는다(자원 화면이 쓰지 않는 칸)
   };
 }
 

@@ -1,9 +1,15 @@
 /** 통신 지도의 화면 모델(순수 — 브라우저 조각도 이 파일을 쓴다: 서버 모듈 · 설정 · 클라이언트를 값으로 가져오지 않는다).
- * 관측 서버의 지도(TrafficMapSnapshot) → 마디(서비스 이름) · 선(부른 쪽 → 받는 쪽, 갈래마다) · 서버의 수신 상태 · 모름의 표시.
+ * 관측 서버의 지도(TrafficMapSnapshot) → 마디(서비스 이름) · 선(부른 쪽 → 받는 쪽, 갈래마다 · 받은 서버마다의 몫) · 서버의 수신 상태 · 모름의 표시 +
+ * 관측 서버의 자원 지표(`/metrics/latest`)에서 서버마다의 컨테이너(이름 · compose 프로젝트 · 상태)와 값의 낡음만(그림의 서버 상자 · 서비스 묶음 · 칩 — traffic-server-boxes).
+ * 자원 지표를 받지 못했으면 그 까닭만 싣는다(통신 지도는 그대로 — 실패가 지도를 막지 않는다).
  * 모름과 0 을 가른다: 채워진 칸이 0 이고 채우는 중인 칸만 있으면 "아직 모름", 채우는 중인 칸이 있으면 "덜 들어왔을 수 있음". */
 import { formatDuration } from "@/features/deploys/lib/deploy-format";
-import type { TrafficClassName, TrafficMapEdge, TrafficMapServer, TrafficMapSnapshot, TrafficQuantile } from "@/features/traffic-map/lib/traffic-map-client";
+import type { LatestResources } from "@/features/resources/lib/resource-metrics-client";
+import type {
+  TrafficClassName, TrafficEdgeServerShare, TrafficMapEdge, TrafficMapServer, TrafficMapSnapshot, TrafficQuantile,
+} from "@/features/traffic-map/lib/traffic-map-client";
 import { maskUpstreamReason } from "@/shared/lib/upstream-reason";
+import type { UpstreamFailureReason, UpstreamResult } from "@/shared/lib/upstream-result";
 
 /** 화면에 그리는 선의 상한 — 넘으면 요청이 많은 것부터(채워짐 + 채우는 중). */
 export const TRAFFIC_MAP_EDGE_LIMIT = 200;
@@ -23,6 +29,43 @@ export interface TrafficMapEdgeView extends TrafficMapEdge {
   serviceKnown: boolean;
   /** settled = 채우는 중인 칸 없음 · filling = 채워진 수 + 채우는 중 · unknown = 채워진 칸이 0 이고 채우는 중만 */
   completeness: EdgeCompleteness;
+}
+
+/** 컨테이너 하나(자원 지표의 마지막 값) — 이름 · compose 프로젝트(꼴이 틀리거나 없으면 null) · 상태(running · exited … 받은 낱말 그대로, 없으면 null). */
+export interface TrafficContainerView {
+  name: string;
+  project: string | null;
+  state: string | null;
+}
+
+/** 자원 지표의 서버 하나 — stale(관측 서버의 판정: 마지막 수신이 3분 넘게 전 · 칸이 없으면 null) · ageMilliseconds(마지막 수신부터) ·
+ * containers(칸이 없으면 null — 모름 · [] 는 정말 없음). */
+export interface TrafficContainerServerView {
+  server: string;
+  stale: boolean | null;
+  ageMilliseconds: number | null;
+  containers: TrafficContainerView[] | null;
+}
+
+/** 자원 지표를 받았으면 서버들과 받은 시각(readAt — 컨테이너는 그때의 값이다: 고른 기간과 무관), 받지 못했으면 그 까닭. */
+export type TrafficContainerSnapshot =
+  | { ok: true; readAt: string; servers: TrafficContainerServerView[] }
+  | { ok: false; reason: UpstreamFailureReason };
+
+/** 자원 지표를 부르지 않은 때(첫 그림을 다른 길로 만든 경우)의 값 — 받지 못한 것으로 둔다(지어 그리지 않는다). */
+export const TRAFFIC_CONTAINERS_NOT_READ: TrafficContainerSnapshot = { ok: false, reason: "unavailable" };
+
+/** 자원 지표의 마지막 값 → 그림에 쓰는 것만(이름 · 프로젝트 · 상태 · 낡음). 서버 · 컨테이너 이름 속의 주소 꼴은 가린다(maskUpstreamReason). */
+export function trafficContainerSnapshotOf(result: UpstreamResult<LatestResources>, readAt: string): TrafficContainerSnapshot {
+  if (!result.ok) return { ok: false, reason: result.reason };
+  return {
+    ok: true, readAt,
+    servers: result.value.servers.map((server) => ({
+      server: maskUpstreamReason(server.server), stale: server.stale, ageMilliseconds: server.ageMilliseconds,
+      containers: server.containers === null ? null
+        : server.containers.map((container) => ({ name: maskUpstreamReason(container.name), project: container.project ?? null, state: container.state })),
+    })),
+  };
 }
 
 export interface TrafficMapServerView extends TrafficMapServer {
@@ -47,9 +90,23 @@ export interface TrafficMapView {
   gapServers: { server: string; sequenceGaps: number }[];
   /** 채우는 중인 선이 하나라도 있다 */
   hasFilling: boolean;
+  /** 서버마다의 컨테이너(자원 지표) — 받지 못했으면 까닭 */
+  containers: TrafficContainerSnapshot;
 }
 
-function completenessOf(edge: TrafficMapEdge): EdgeCompleteness {
+/** 선의 서버별 몫이 계약(통신 규약 4.5 의 12-13 덧붙임)의 꼴인가 — 한 줄 이상 · 서버마다 한 줄 · 서버마다의 count · filling_count 를 더하면 선의 값.
+ * 서버의 차례는 보지 않는다(그림이 다시 줄을 세운다). 관측 서버 클라이언트와 브라우저의 사건 해석이 같은 규칙으로 쓴다 — 어긋나면 지도 전체를 못 읽은 것. */
+export function isByServerConsistent(
+  edge: Pick<TrafficMapEdge, "count" | "fillingCount">, byServer: readonly Pick<TrafficEdgeServerShare, "server" | "count" | "fillingCount">[],
+): boolean {
+  if (byServer.length === 0 || new Set(byServer.map((share) => share.server)).size !== byServer.length) return false;
+  const countTotal = byServer.reduce((sum, share) => sum + share.count, 0);
+  const fillingTotal = byServer.reduce((sum, share) => sum + share.fillingCount, 0);
+  return countTotal === edge.count && fillingTotal === edge.fillingCount;
+}
+
+/** 채움 — 선 전체에도 서버 한 곳의 몫에도 같은 규칙. */
+export function completenessOf(edge: Pick<TrafficMapEdge, "count" | "fillingCount">): EdgeCompleteness {
   if (edge.fillingCount === 0) return "settled";
   return edge.count === 0 ? "unknown" : "filling";
 }
@@ -70,14 +127,16 @@ function nodesOf(edges: readonly TrafficMapEdge[]): string[] {
   return [...known, ...unknown];
 }
 
-/** 관측 서버의 지도 → 화면 모델. 서버 이름 · 읽지 못한 범위 속의 주소 꼴은 가린다(maskUpstreamReason). */
-export function buildTrafficMapView(snapshot: TrafficMapSnapshot): TrafficMapView {
+/** 관측 서버의 지도 → 화면 모델. 서버 이름(선의 서버별 몫 포함) · 읽지 못한 범위 속의 주소 꼴은 가린다(maskUpstreamReason). */
+export function buildTrafficMapView(snapshot: TrafficMapSnapshot, containers: TrafficContainerSnapshot = TRAFFIC_CONTAINERS_NOT_READ): TrafficMapView {
   const servers: TrafficMapServerView[] = snapshot.servers.map((server) => ({
     ...server, server: maskUpstreamReason(server.server), missing: server.missing.map(maskUpstreamReason),
     behind: server.receiveDelayed || server.readProgressAt === null,
   }));
   const edges: TrafficMapEdgeView[] = edgesWithinLimit(snapshot.edges).map((edge) => ({
-    ...edge, callerKnown: KNOWN_TRAFFIC_NAMES.includes(edge.caller), serviceKnown: KNOWN_TRAFFIC_NAMES.includes(edge.service), completeness: completenessOf(edge),
+    ...edge,
+    ...(edge.byServer === undefined ? {} : { byServer: edge.byServer.map((share) => ({ ...share, server: maskUpstreamReason(share.server) })) }),
+    callerKnown: KNOWN_TRAFFIC_NAMES.includes(edge.caller), serviceKnown: KNOWN_TRAFFIC_NAMES.includes(edge.service), completeness: completenessOf(edge),
   }));
   return {
     from: snapshot.from, to: snapshot.to, servers, edges, edgeTotal: snapshot.edges.length, edgesTruncated: snapshot.edges.length > TRAFFIC_MAP_EDGE_LIMIT,
@@ -85,6 +144,7 @@ export function buildTrafficMapView(snapshot: TrafficMapSnapshot): TrafficMapVie
     delayedServers: servers.filter((server) => server.behind).map((server) => server.server),
     gapServers: servers.filter((server) => server.sequenceGaps > 0).map((server) => ({ server: server.server, sequenceGaps: server.sequenceGaps })),
     hasFilling: snapshot.edges.some((edge) => edge.fillingCount > 0),
+    containers,
   };
 }
 
@@ -107,7 +167,7 @@ export function formatErrorRate(rate: number | null): string {
 }
 
 /** settled "12건" · filling "12건 + 채우는 중 3건" · unknown "아직 모름(채우는 중 3건)". */
-export function formatEdgeCount(edge: TrafficMapEdgeView): string {
+export function formatEdgeCount(edge: Pick<TrafficMapEdgeView, "completeness" | "count" | "fillingCount">): string {
   switch (edge.completeness) {
     case "settled": return `${edge.count}건`;
     case "filling": return `${edge.count}건 + 채우는 중 ${edge.fillingCount}건`;
