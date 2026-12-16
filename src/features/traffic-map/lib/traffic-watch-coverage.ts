@@ -113,14 +113,17 @@ export type LogState = "recent" | "absent" | "not_sending" | "active_slot" | "un
 /** behind 그 서버의 통신 수집이 밀렸거나 읽은 적이 없다(화면 모델의 behind) — 지금 읽고 있는지 모른다 */
 export type TrafficState = "read" | "unreadable" | "not_target" | "behind" | "unknown";
 export type HealthRelation = "direct" | "indirect" | "none" | "active_slot";
-/** up 모두 정상 · down 하나라도 장애 · unknown 확인 전(알림 서버의 UNKNOWN) · not_received 감시 목록을 받지 못함 · null 걸린 감시 없음 */
-export type HealthStatus = "up" | "down" | "unknown" | "not_received" | null;
+/** up 모두 정상 · down 하나라도 장애 · unknown 확인 전(알림 서버의 UNKNOWN) · not_listed 걸린 감시 가운데 받은 목록에 없는 것이 있음 ·
+ * not_received 감시 목록을 받지 못함 · null 걸린 감시 없음 */
+export type HealthStatus = "up" | "down" | "unknown" | "not_listed" | "not_received" | null;
 
 export interface LinkedMonitor {
   name: string;
   relation: "direct" | "indirect";
-  /** 알림 서버가 준 지금의 상태 — 목록을 받지 못했으면 null */
+  /** 알림 서버가 준 지금의 상태 — 목록을 받지 못했거나 받은 목록에 이 감시가 없으면 null */
   monitor: WatchMonitorView | null;
+  /** 목록은 받았는데 이 감시가 없다 — 상태를 확인하지 못했다 */
+  notListed: boolean;
 }
 
 export interface ContainerWatch {
@@ -208,6 +211,7 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
     : relation === "active_slot" ? { glyph: "활", tone: "neutral", text: "헬스 감시 활성 자리만 감시" }
       : status === "not_received" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 상태 받지 못함` }
         : status === "down" ? { glyph: "✕", tone: "problem", text: `헬스 감시 ${relationText} · 장애` }
+          : status === "not_listed" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 상태 받지 못함(감시 목록에 없음)` }
           : status === "unknown" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 확인 전` }
             : { glyph: relation === "direct" ? "직" : "간", tone: "ok", text: `헬스 감시 ${relationText} · 정상` };
   return [resource, { facet: "log", ...logTexts[watch.log.state] }, { facet: "traffic", ...trafficTexts[watch.traffic.state] }, { facet: "health", ...health }];
@@ -259,13 +263,15 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
             : entry.indirect.some((target) => targetMatches(target, name, server, serverOf)) ? "indirect" : null;
           if (relation === null) continue;
           matchedMonitors.add(monitorName);
-          if (monitorByName === null) links.push({ name: monitorName, relation, monitor: null });
-          else if (monitorByName.has(monitorName)) links.push({ name: monitorName, relation, monitor: monitorByName.get(monitorName)! });
+          const monitor = monitorByName?.get(monitorName) ?? null;
+          links.push({ name: monitorName, relation, monitor, notListed: monitorByName !== null && monitor === null });
         }
         const relation: HealthRelation = links.length === 0 ? "none" : idle ? "active_slot" : links.some((link) => link.relation === "direct") ? "direct" : "indirect";
         const worst = links.reduce<WatchMonitorView["status"] | null>((current, link) => (link.monitor === null ? current
           : current === null || STATUS_WEIGHT[link.monitor.status] > STATUS_WEIGHT[current] ? link.monitor.status : current), null);
-        const status: HealthStatus = links.length === 0 ? null : monitorByName === null ? "not_received" : worst === "DOWN" ? "down" : worst === "UNKNOWN" ? "unknown" : "up";
+        // 장애가 먼저 · 그다음 목록에 없음(받지 못함) · 확인 전 · 모두 정상일 때만 정상
+        const status: HealthStatus = links.length === 0 ? null : monitorByName === null ? "not_received" : worst === "DOWN" ? "down"
+          : links.some((link) => link.notListed) ? "not_listed" : worst === "UNKNOWN" ? "unknown" : "up";
         const watch = {
           key: containerWatchKey(server, name), server, name, resource,
           log: { state: logState, service, silentLine, lastHourAt: hourLine?.lastHourAt ?? null },
@@ -435,7 +441,7 @@ function healthRows(view: TrafficMapView, watch: ContainerWatch): WatchDetailRow
 /** 걸린 감시 한 줄 — 이름 · 직접/간접 · 상태 · 언제부터 · 까닭(가린 글자). */
 function monitorRow(link: LinkedMonitor): WatchDetailRow {
   const relation = link.relation === "direct" ? "직접" : "간접";
-  if (link.monitor === null) return { label: link.name, value: `${relation} · 상태 ${NOT_RECEIVED}`, tone: "unknown" };
+  if (link.monitor === null) return { label: link.name, value: `${relation} · 상태 ${NOT_RECEIVED}${link.notListed ? " — 감시 목록에 없음" : ""}`, tone: "unknown" };
   const { status, downSince, reason } = link.monitor;
   const statusText = status === "UP" ? "정상" : status === "DOWN" ? "장애" : "확인 전";
   const parts = [relation, statusText, ...(downSince !== null ? [`${timeText(downSince)}부터`] : []), ...(reason.length > 0 ? [`까닭: ${reason}`] : [])];

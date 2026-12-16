@@ -250,6 +250,58 @@ describe("헬스 감시를 직접 간접 없음으로 가른다", () => {
   });
 });
 
+describe("감시 목록에서 빠진 감시는 정상으로 치지 않는다", () => {
+  const NOT_LISTED = "상태 받지 못함 — 감시 목록에 없음";
+
+  it("감시 목록에서 빠진 감시는 정상으로 치지 않는다 - backend-deps 가 빠지면 backend-app 과 그 간접 컨테이너의 헬스 칸은 받지 못함 · 자세히 보기에 그 줄", async () => {
+    const result = built(await productionWatchView({ monitors: () => envelope(alertMonitorsData({ without: ["backend-deps"] })) }));
+    for (const key of ["ci-agent-158/backend-app-blue", "ci-agent-158/backend-es", "ci-agent-158/backend-postgres", "ci-agent-158/backend-redis", "ci-agent-158/backend-embedding", "ci-agent-158/backend-nginx"]) {
+      const watch = watchOf(result.coverage, key);
+      expect(watch.health.relation, key).not.toBe("none");
+      expect(watch.health.status, key).not.toBe("up");
+      expect(watch.health.status, key).not.toBeNull();
+      expect(watch.facets[3].tone, key).toBe("unknown");
+      expect(watch.facets[3].text, key).toContain("받지 못함");
+    }
+    expect(sectionRows(details(result, "ci-agent-158", "backend-app-blue"), "헬스 감시")).toEqual(["backend: 직접 · 정상", `backend-deps: 직접 · ${NOT_LISTED}`]);
+    expect(sectionRows(details(result, "ci-agent-158", "backend-es"), "헬스 감시")).toEqual([`backend-deps: 간접 · ${NOT_LISTED}`]);
+    // 묶음의 자세히 보기에도 그 감시의 줄
+    const box = boxOf(result.map, "ci-agent-158");
+    const group = groupWatchDetails({ view: result.view, box, group: box.groups.find((candidate) => candidate.service === "backend")!, coverage: result.coverage });
+    expect(sectionRows(group, "헬스 감시")).toContain(`backend-deps: 직접 · ${NOT_LISTED}`);
+    // 그 감시가 걸리지 않은 컨테이너는 그대로 정상
+    expect(watchOf(result.coverage, "ci-agent-9/front-app-blue").health.status).toBe("up");
+    // backend-redis 는 observe 감시도 걸려 있지만 빠진 것이 있으면 정상이 아니다
+    expect(watchOf(result.coverage, "ci-agent-158/backend-redis").facets[3].tone).not.toBe("ok");
+  });
+
+  it("감시 목록에서 빠진 감시는 정상으로 치지 않는다 - 장애가 먼저 · 그다음 받지 못함 · 모두 정상일 때만 정상", async () => {
+    const down = built(await productionWatchView({ monitors: () => envelope(alertMonitorsData({ without: ["backend-deps"], down: { backend: "status 503" } })) })).coverage;
+    expect(watchOf(down, "ci-agent-158/backend-app-blue").health.status).toBe("down");
+    expect(watchOf(down, "ci-agent-158/backend-app-blue").facets[3].tone).toBe("problem");
+    const unknownToo = built(await productionWatchView({ monitors: () => envelope(alertMonitorsData({ without: ["backend-deps"], unknown: ["backend"] })) })).coverage;
+    expect(watchOf(unknownToo, "ci-agent-158/backend-app-blue").facets[3].text).toContain("받지 못함");
+  });
+
+  it("감시 목록에서 빠진 감시는 정상으로 치지 않는다 - 빈 목록이면 표에 걸린 칩은 모두 받지 못함 · 표에 감시가 없는 칩은 그대로 없음 · 자원뿐은 그대로 셋", async () => {
+    const result = built(await productionWatchView({ monitors: () => envelope({ monitors: [], last_round_at: "2026-11-25T04:09:58Z", undelivered: 0 }) }));
+    for (const watch of result.coverage.containers.values()) {
+      const tabled = PRODUCTION_EXPECTED[watch.key].split("|")[3] !== "none";
+      if (!tabled) {
+        expect(watch.health.relation, watch.key).toBe("none");
+        expect(watch.facets[3].text, watch.key).toBe("헬스 감시 없음");
+        continue;
+      }
+      expect(watch.health.relation, watch.key).not.toBe("none");
+      expect(watch.facets[3].tone, watch.key).not.toBe("ok");
+      if (watch.health.relation !== "active_slot") expect(watch.facets[3].text, watch.key).toContain("받지 못함");
+    }
+    expect(sectionRows(details(result, "ci-agent-9", "admin-app-blue"), "헬스 감시")).toEqual([`admin: 직접 · ${NOT_LISTED}`]);
+    expect([...result.coverage.containers.values()].filter((watch) => watch.onlyResource).map((watch) => watch.key).sort())
+      .toEqual(["ci-agent-158/backend-redis-aof-rewrite", "ci-agent-9/alert-app-blue", "ci-agent-9/alert-app-green"]);
+  });
+});
+
 describe("표에 없는 감시는 따로 보인다", () => {
   it("표에 없는 감시는 따로 보인다 - 표에 없는 이름은 이름과 상태로 · 표에는 있는데 지도에 그 컨테이너가 없는 감시도", async () => {
     const extra = [{ name: "edge-tls", status: "DOWN", down_since: "2026-11-25T04:00:00Z", reason: "certificate expires" }, { name: "search-api", status: "UP", down_since: "", reason: "" }];
