@@ -139,7 +139,8 @@ describe("칩에 감시의 갈래를 표시한다", () => {
     expect(state("ci-agent-158/backend-app-blue").resource.state).toBe("in");
     expect(state("ci-agent-164/llm-wrapper-blue").resource.state).toBe("stale");
     expect(state("ci-agent-158/backend-app-blue").log.state).toBe("recent");
-    expect(state("ci-agent-9/admin-app-blue").log.state).toBe("absent");
+    // admin 은 무소식 감시의 대상이 아니다 — 통계에 없어도 안 들어옴(문제)이 아니라 조용함
+    expect(state("ci-agent-9/admin-app-blue").log.state).toBe("quiet");
     expect(state("ci-agent-9/front-app-blue").log.state).toBe("absent");
     expect(state("ci-agent-158/backend-es").log.state).toBe("not_sending");
     expect(state("ci-agent-9/front-nginx").traffic.state).toBe("read");
@@ -148,13 +149,13 @@ describe("칩에 감시의 갈래를 표시한다", () => {
     // 상태마다 표시의 글자(모양)와 글이 서로 다르다 — 색 없이도 갈린다
     const facet = (key: string, index: number) => state(key).facets[index];
     const resourceFacets = [facet("ci-agent-158/backend-app-blue", 0), facet("ci-agent-164/llm-wrapper-blue", 0)];
-    const logFacets = [facet("ci-agent-158/backend-app-blue", 1), facet("ci-agent-9/admin-app-blue", 1), facet("ci-agent-158/backend-es", 1)];
+    const logFacets = [facet("ci-agent-158/backend-app-blue", 1), facet("ci-agent-9/front-app-blue", 1), facet("ci-agent-158/backend-es", 1), facet("ci-agent-9/admin-app-blue", 1)];
     const trafficFacets = [facet("ci-agent-9/front-nginx", 2), facet("ci-agent-164/llm-nginx", 2), facet("ci-agent-158/backend-app-blue", 2)];
     for (const group of [resourceFacets, logFacets, trafficFacets]) {
       expect(new Set(group.map((entry) => entry.glyph)).size, JSON.stringify(group)).toBe(group.length);
       expect(new Set(group.map((entry) => entry.text)).size).toBe(group.length);
     }
-    expect(facet("ci-agent-9/admin-app-blue", 1).tone).toBe("problem");
+    expect(facet("ci-agent-9/front-app-blue", 1).tone).toBe("problem");
     expect(facet("ci-agent-164/llm-nginx", 2).tone).toBe("problem");
     expect(facet("ci-agent-164/llm-wrapper-blue", 0).tone).not.toBe("ok");
   });
@@ -187,6 +188,43 @@ describe("통신 수집이 밀린 서버의 칩은 읽음으로 보이지 않는
       productionWatchMapServers().map((server) => (server.server === "ci-agent-164" ? { ...server, receiveDelayed: true } : server))));
     expect(watchOf(result.coverage, "ci-agent-164/llm-nginx").traffic.state).toBe("unreadable");
     expect(watchOf(result.coverage, "ci-agent-164/llm-nginx").facets[2].tone).toBe("problem");
+  });
+});
+
+describe("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 그리지 않는다", () => {
+  // 시 단위 통계의 마지막 시간대가 01:00Z(끝 02:00Z — 화면의 지금 04:10:05Z 에서 2시간 넘게 지남)
+  const quietHours = (services: readonly string[]) => envelope({
+    counts: services.map((service) => ({ hour: "2026-11-25T01:00:00Z", service, level: "info", count: 4 })), from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z",
+  });
+
+  it("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 그리지 않는다 - admin · llm-wrapper · ci-master · ci-agent-N 은 중립의 조용함 · 자세히 보기의 마지막 수신도 문제의 색이 아니다", async () => {
+    const result = built(await productionWatchView({ logs: () => quietHours(["admin", "llm-wrapper", "ci-master", "ci-agent-9", "ci-agent-158", "ci-agent-164", "front", "backend"]) }));
+    for (const key of ["ci-agent-9/admin-app-blue", "ci-agent-164/llm-wrapper-blue", "ci-agent-9/ci-cd-master", "ci-agent-9/ci-cd-agent", "ci-agent-158/ci-cd-agent", "ci-agent-164/ci-cd-agent"]) {
+      const watch = watchOf(result.coverage, key);
+      expect(watch.log.state, key).toBe("quiet");
+      expect(watch.facets[1].tone, key).toBe("neutral");
+      expect(watch.facets[1].glyph, key).not.toMatch(/^[–✕✓]$/);
+      expect(watch.facets[1].text, key).toContain("무소식 감시 대상 아님");
+    }
+    const admin = details(result, "ci-agent-9", "admin-app-blue");
+    const lastReceived = admin.sections.find((section) => section.title === "로그")!.rows.find((row) => row.label === "마지막 수신")!;
+    expect(lastReceived.tone).not.toBe("problem");
+    expect(lastReceived.value).toBe("2026-11-25 10:00:00 시간대(시 단위 통계)");
+    // 통계에 아예 없어도 같다(대상이 아닌 서비스)
+    const none = built(await productionWatchView({ logs: () => quietHours(["front", "backend"]) }));
+    expect(watchOf(none.coverage, "ci-agent-9/admin-app-blue").log.state).toBe("quiet");
+    // "보내지 않는 컨테이너"와 글자가 다르다
+    expect(watchOf(none.coverage, "ci-agent-9/admin-app-blue").facets[1].glyph).not.toBe(watchOf(none.coverage, "ci-agent-158/backend-es").facets[1].glyph);
+  });
+
+  it("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 그리지 않는다 - 대조: 무소식 감시의 대상(backend · front)은 관측 서버의 판정 · 마지막 수신을 따른다", async () => {
+    const services = productionLogSilentServices().map((line) => (line.service === "front" ? { ...line, firing: true, since: "2026-11-25T03:30:00.000Z", last_received_at: "2026-11-25T01:10:00.000Z" } : line));
+    const result = built(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ services })), logs: () => quietHours(["admin", "front", "backend"]) }));
+    expect(watchOf(result.coverage, "ci-agent-9/front-app-blue").log.state).toBe("absent");
+    expect(watchOf(result.coverage, "ci-agent-9/front-app-blue").facets[1].tone).toBe("problem");
+    expect(watchOf(result.coverage, "ci-agent-158/backend-app-blue").log.state).toBe("recent");
+    // "전체" 감시(log_silent.all)가 있어도 개별 서비스의 대상으로 치지 않는다
+    expect(watchOf(result.coverage, "ci-agent-9/admin-app-blue").log.state).toBe("quiet");
   });
 });
 

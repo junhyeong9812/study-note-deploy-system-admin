@@ -171,6 +171,19 @@ describe("칩에 감시의 갈래를 표시한다", () => {
   });
 });
 
+describe("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 그리지 않는다", () => {
+  it("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 그리지 않는다 - 렌더: 통계에 없는 admin 의 로그 칸은 중립의 글자 · 범례에 그 글자(대조: 대상인 front 는 문제)", async () => {
+    const stats = () => envelope({ counts: [{ hour: "2026-11-25T03:00:00Z", service: "backend", level: "info", count: 1 }], from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z" });
+    const services = productionLogSilentServices().map((line) => (line.service === "front" ? { ...line, last_received_at: "2026-11-25T01:10:00.000Z" } : line));
+    const html = await render(await productionWatchView({ logs: stats, rules: () => envelope(observeWatchRulesData({ services })) }));
+    const svg = svgOf(html);
+    expect(marksOf(svg, "admin-app-blue", "ci-agent-9").facets.log).toEqual(["○", "neutral"]);
+    expect(marksOf(svg, "ci-cd-master", "ci-agent-9").facets.log).toEqual(["○", "neutral"]);
+    expect(marksOf(svg, "front-app-blue", "ci-agent-9").facets.log).toEqual(["✕", "problem"]);
+    expect(html).toContain("○ 조용함(무소식 감시 대상 아님)");
+  });
+});
+
 describe("표에 없는 감시는 따로 보인다", () => {
   it("표에 없는 감시는 따로 보인다 - 그림 밖의 글에 이름과 상태로(대조: 운영의 13 이면 그 글이 없다)", async () => {
     const extra = [{ name: "edge-tls", status: "DOWN", down_since: "2026-11-25T04:00:00Z", reason: "expired" }];
