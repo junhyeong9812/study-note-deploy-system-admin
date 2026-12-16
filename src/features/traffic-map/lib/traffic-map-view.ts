@@ -1,13 +1,15 @@
 /** 통신 지도의 화면 모델(순수 — 브라우저 조각도 이 파일을 쓴다: 서버 모듈 · 설정 · 클라이언트를 값으로 가져오지 않는다).
  * 관측 서버의 지도(TrafficMapSnapshot) → 마디(서비스 이름) · 선(부른 쪽 → 받는 쪽, 갈래마다 · 받은 서버마다의 몫) · 서버의 수신 상태 · 모름의 표시 +
- * 관측 서버의 자원 지표(`/metrics/latest`)에서 서버마다의 컨테이너(이름 · compose 프로젝트 · 상태)와 값의 낡음만(그림의 서버 상자 · 서비스 묶음 · 칩 — traffic-server-boxes).
- * 자원 지표를 받지 못했으면 그 까닭만 싣는다(통신 지도는 그대로 — 실패가 지도를 막지 않는다).
+ * 관측 서버의 자원 지표(`/metrics/latest`)에서 서버마다의 컨테이너(이름 · compose 프로젝트 · 상태 · CPU · 메모리 · 재시작 수)와 측정 시각 · 값의 낡음 ·
+ * 지금 넘어 있는 자원 규칙(firing — 그림의 서버 상자 · 서비스 묶음 · 칩과 감시의 자세히 보기 — traffic-server-boxes · traffic-watch-coverage) +
+ * 감시의 출처 셋(규칙 · 헬스 감시 · 로그의 시 단위 통계 — traffic-watch-sources). 출처마다 받지 못했으면 그 까닭만 싣는다(통신 지도는 그대로 — 실패가 지도를 막지 않는다).
  * 모름과 0 을 가른다: 채워진 칸이 0 이고 채우는 중인 칸만 있으면 "아직 모름", 채우는 중인 칸이 있으면 "덜 들어왔을 수 있음". */
 import { formatDuration } from "@/features/deploys/lib/deploy-format";
 import type { LatestResources } from "@/features/resources/lib/resource-metrics-client";
 import type {
   TrafficClassName, TrafficEdgeServerShare, TrafficMapEdge, TrafficMapServer, TrafficMapSnapshot, TrafficQuantile,
 } from "@/features/traffic-map/lib/traffic-map-client";
+import { TRAFFIC_WATCH_NOT_READ, type TrafficWatchSnapshot } from "@/features/traffic-map/lib/traffic-watch-sources";
 import { maskUpstreamReason } from "@/shared/lib/upstream-reason";
 import type { UpstreamFailureReason, UpstreamResult } from "@/shared/lib/upstream-result";
 
@@ -31,39 +33,62 @@ export interface TrafficMapEdgeView extends TrafficMapEdge {
   completeness: EdgeCompleteness;
 }
 
-/** 컨테이너 하나(자원 지표의 마지막 값) — 이름 · compose 프로젝트(꼴이 틀리거나 없으면 null) · 상태(running · exited … 받은 낱말 그대로, 없으면 null). */
+/** 컨테이너 하나(자원 지표의 마지막 값) — 이름 · compose 프로젝트(꼴이 틀리거나 없으면 null) · 상태(running · exited … 받은 낱말 그대로, 없으면 null) ·
+ * CPU(코어 하나 = 100) · 메모리(바이트) · 재시작 수 — 값이 없으면 null(0 으로 채우지 않는다). */
 export interface TrafficContainerView {
   name: string;
   project: string | null;
   state: string | null;
+  cpuPct: number | null;
+  memUsed: number | null;
+  restarts: number | null;
 }
 
 /** 자원 지표의 서버 하나 — stale(관측 서버의 판정: 마지막 수신이 3분 넘게 전 · 칸이 없으면 null) · ageMilliseconds(마지막 수신부터) ·
  * containers(칸이 없으면 null — 모름 · [] 는 정말 없음). */
 export interface TrafficContainerServerView {
   server: string;
+  /** 측정 시각(agent 의 시계) — 값이 없으면 null */
+  measuredAt: string | null;
   stale: boolean | null;
   ageMilliseconds: number | null;
   containers: TrafficContainerView[] | null;
 }
 
-/** 자원 지표를 받았으면 서버들과 받은 시각(readAt — 컨테이너는 그때의 값이다: 고른 기간과 무관), 받지 못했으면 그 까닭. */
+/** 지금 넘어 있는 자원 규칙 하나(관측 서버 `firing[]`) — 서버 · 규칙 · 대상(재시작은 컨테이너 이름, 그 밖은 null) · 세기 · 넘은 때. 글자는 가린다. */
+export interface TrafficFiringRuleView {
+  server: string;
+  rule: string;
+  target: string | null;
+  severity: string;
+  since: string;
+}
+
+/** 자원 지표를 받았으면 서버들 · 지금 넘어 있는 규칙(칸이 없으면 null — 모름)과 받은 시각(readAt — 컨테이너는 그때의 값이다: 고른 기간과 무관), 받지 못했으면 그 까닭. */
 export type TrafficContainerSnapshot =
-  | { ok: true; readAt: string; servers: TrafficContainerServerView[] }
+  | { ok: true; readAt: string; servers: TrafficContainerServerView[]; firing: TrafficFiringRuleView[] | null }
   | { ok: false; reason: UpstreamFailureReason };
 
 /** 자원 지표를 부르지 않은 때(첫 그림을 다른 길로 만든 경우)의 값 — 받지 못한 것으로 둔다(지어 그리지 않는다). */
 export const TRAFFIC_CONTAINERS_NOT_READ: TrafficContainerSnapshot = { ok: false, reason: "unavailable" };
 
-/** 자원 지표의 마지막 값 → 그림에 쓰는 것만(이름 · 프로젝트 · 상태 · 낡음). 서버 · 컨테이너 이름 속의 주소 꼴은 가린다(maskUpstreamReason). */
+/** 자원 지표의 마지막 값 → 그림 · 자세히 보기에 쓰는 것만(이름 · 프로젝트 · 상태 · CPU · 메모리 · 재시작 · 측정 시각 · 낡음 · 넘어 있는 규칙).
+ * 서버 · 컨테이너 이름 · 규칙의 글자 속의 주소 꼴은 가린다(maskUpstreamReason). */
 export function trafficContainerSnapshotOf(result: UpstreamResult<LatestResources>, readAt: string): TrafficContainerSnapshot {
   if (!result.ok) return { ok: false, reason: result.reason };
   return {
     ok: true, readAt,
     servers: result.value.servers.map((server) => ({
-      server: maskUpstreamReason(server.server), stale: server.stale, ageMilliseconds: server.ageMilliseconds,
+      server: maskUpstreamReason(server.server), measuredAt: server.measuredAt, stale: server.stale, ageMilliseconds: server.ageMilliseconds,
       containers: server.containers === null ? null
-        : server.containers.map((container) => ({ name: maskUpstreamReason(container.name), project: container.project ?? null, state: container.state })),
+        : server.containers.map((container) => ({
+          name: maskUpstreamReason(container.name), project: container.project ?? null, state: container.state,
+          cpuPct: container.cpuPct, memUsed: container.memUsed, restarts: container.restarts,
+        })),
+    })),
+    firing: result.value.firing === null ? null : result.value.firing.map((firing) => ({
+      server: maskUpstreamReason(firing.server), rule: maskUpstreamReason(firing.rule), target: firing.target === null ? null : maskUpstreamReason(firing.target),
+      severity: maskUpstreamReason(firing.severity), since: firing.since,
     })),
   };
 }
@@ -92,6 +117,8 @@ export interface TrafficMapView {
   hasFilling: boolean;
   /** 서버마다의 컨테이너(자원 지표) — 받지 못했으면 까닭 */
   containers: TrafficContainerSnapshot;
+  /** 감시의 출처 셋(규칙 · 헬스 감시 · 로그의 시 단위 통계) — 출처마다 받지 못했으면 까닭 */
+  watch: TrafficWatchSnapshot;
 }
 
 /** 선의 서버별 몫이 계약(통신 규약 4.5 의 12-13 덧붙임)의 꼴인가 — 한 줄 이상 · 서버마다 한 줄 · 서버마다의 count · filling_count 를 더하면 선의 값.
@@ -128,7 +155,8 @@ function nodesOf(edges: readonly TrafficMapEdge[]): string[] {
 }
 
 /** 관측 서버의 지도 → 화면 모델. 서버 이름(선의 서버별 몫 포함) · 읽지 못한 범위 속의 주소 꼴은 가린다(maskUpstreamReason). */
-export function buildTrafficMapView(snapshot: TrafficMapSnapshot, containers: TrafficContainerSnapshot = TRAFFIC_CONTAINERS_NOT_READ): TrafficMapView {
+export function buildTrafficMapView(snapshot: TrafficMapSnapshot, containers: TrafficContainerSnapshot = TRAFFIC_CONTAINERS_NOT_READ,
+                                    watch: TrafficWatchSnapshot = TRAFFIC_WATCH_NOT_READ): TrafficMapView {
   const servers: TrafficMapServerView[] = snapshot.servers.map((server) => ({
     ...server, server: maskUpstreamReason(server.server), missing: server.missing.map(maskUpstreamReason),
     behind: server.receiveDelayed || server.readProgressAt === null,
@@ -145,6 +173,7 @@ export function buildTrafficMapView(snapshot: TrafficMapSnapshot, containers: Tr
     gapServers: servers.filter((server) => server.sequenceGaps > 0).map((server) => ({ server: server.server, sequenceGaps: server.sequenceGaps })),
     hasFilling: snapshot.edges.some((edge) => edge.fillingCount > 0),
     containers,
+    watch,
   };
 }
 

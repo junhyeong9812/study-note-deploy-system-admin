@@ -4,12 +4,15 @@
  *   세로로 달리는 곳은 칸 사이 틈의 "길"(선마다 하나 — 겹쳐 하나로 보이지 않게)이고, 칸을 건너뛰는 선은 상자들의 위나 아래의 길로 돌아간다(상자 · 칩을 지나지 않는다).
  *   묶음의 한쪽에 닿는 선이 여럿이면 그 쪽의 "자리"를 위에서 아래로 나눠 준다(같은 두 묶음의 여러 선도 서로 다른 자리 · 다른 길).
  * - 선 위의 글: 받는 쪽 바로 앞의 가로 선분 위(글이 있는 선의 자리는 넓게) — 틈의 글 띠는 그 틈에 놓이는 가장 긴 글만큼 넓힌다.
- * 글자의 폭은 어림(ASCII 0.6em · 그 밖 1em)이다 — 넘칠 만큼 긴 칩의 글은 "…"로 줄이고 전체 이름을 따로 둔다. */
+ * 글자의 폭은 어림(ASCII 0.6em · 그 밖 1em)이다 — 넘칠 만큼 긴 칩의 글은 "…"로 줄이고 전체 이름을 따로 둔다.
+ * 칩의 오른쪽 끝에는 감시의 표시 넷의 자리(WATCH_MARKS_WIDTH)를 비워 둔다 — 글은 그 앞에서 끝난다. */
 import type { ContainerChip, OutsideNode, ServerBox, ServerMapLine, ServiceGroup, TrafficServerMap } from "@/features/traffic-map/lib/traffic-server-boxes";
+import { serverRuleFiringText } from "@/features/traffic-map/lib/traffic-watch-coverage";
 
 export const FIGURE_MARGIN = 16;
 export const OUTSIDE_NODE_WIDTH = 150;
-export const BOX_WIDTH = 276;
+/** 상자의 폭 — 칩의 오른쪽에 감시의 표시 넷(WATCH_MARKS_WIDTH)이 들 만큼(감시의 표시 전에는 276). */
+export const BOX_WIDTH = 312;
 export const BOX_PADDING = 10;
 export const BOX_HEADER_HEIGHT = 30;
 export const GROUP_HEADER_HEIGHT = 24;
@@ -19,6 +22,13 @@ export const CHIP_GAP = 4;
 export const CHIP_INSET = 8;
 export const LINE_LABEL_FONT_SIZE = 10.5;
 export const CHIP_FONT_SIZE = 11;
+/** 칩 오른쪽의 감시의 표시 — 갈래 넷(자원 · 로그 · 통신 · 헬스)의 칸 하나의 크기 · 칸 사이 · 칩의 오른쪽 끝에서 띄운 자리. */
+export const WATCH_MARK_SIZE = 14;
+export const WATCH_MARK_GAP = 2;
+export const WATCH_MARK_INSET = 2;
+export const WATCH_MARKS_WIDTH = 4 * WATCH_MARK_SIZE + 3 * WATCH_MARK_GAP + WATCH_MARK_INSET;
+/** 상자 머리 아래의 글 한 줄(통신 못 읽음 · 규칙 발화)의 높이. */
+export const BOX_NOTE_HEIGHT = 16;
 const GROUP_WIDTH = BOX_WIDTH - 2 * BOX_PADDING;
 const CHIP_WIDTH = GROUP_WIDTH - 2 * CHIP_INSET;
 const EMPTY_GROUP_BODY = 20;
@@ -79,6 +89,15 @@ export function chipTextOf(chip: ContainerChip): string {
   if (chip.kind === "unknown" && chip.state === "unrecognized") notes.push("상태 모름");
   if (chip.unreadable) notes.push("통신 못 읽음");
   return [chip.name, ...notes].join(" · ");
+}
+
+/** 상자 머리 아래의 글(위에서 아래로) — 통신 못 읽음(칩으로 찾지 못한 컨테이너) · 서버 단위 규칙의 발화. */
+export function serverBoxNotes(box: ServerBox): { kind: "unreadable" | "rule_firing"; text: string }[] {
+  const ruleText = serverRuleFiringText(box);
+  return [
+    ...(box.unreadableContainers.length > 0 ? [{ kind: "unreadable" as const, text: `통신 못 읽음: ${box.unreadableContainers.join(", ")}` }] : []),
+    ...(ruleText === null ? [] : [{ kind: "rule_firing" as const, text: ruleText }]),
+  ];
 }
 
 interface Rect { x: number; y: number; width: number; height: number }
@@ -175,7 +194,7 @@ export function layoutTrafficFigure(map: TrafficServerMap, lines: readonly Serve
   // 2. 세로의 자리(상대 — 위의 길은 나중에 더한다)
   const rects = new Map<string, Rect>();
   const placedBoxes: PlacedBox[] = map.boxes.map((box) => {
-    const groupsTop = BOX_HEADER_HEIGHT + (box.unreadableContainers.length > 0 ? 16 : 0);
+    const groupsTop = BOX_HEADER_HEIGHT + serverBoxNotes(box).length * BOX_NOTE_HEIGHT;
     let y = groupsTop;
     const groups: PlacedGroup[] = box.groups.map((group) => {
       const chips = group.containers ?? [];
@@ -187,7 +206,7 @@ export function layoutTrafficFigure(map: TrafficServerMap, lines: readonly Serve
           const fullText = chipTextOf(chip);
           return {
             chip, x: BOX_PADDING + CHIP_INSET, y: y + GROUP_HEADER_HEIGHT + index * (CHIP_HEIGHT + CHIP_GAP), width: CHIP_WIDTH, height: CHIP_HEIGHT,
-            text: fitText(fullText, CHIP_WIDTH - 12, CHIP_FONT_SIZE), fullText,
+            text: fitText(fullText, CHIP_WIDTH - 12 - WATCH_MARKS_WIDTH, CHIP_FONT_SIZE), fullText,
           };
         }),
       };

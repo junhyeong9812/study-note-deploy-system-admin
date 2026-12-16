@@ -5,6 +5,9 @@
  * 실패는 조회마다 앱 로그 1줄(upstreamFailureLogLine("traffic", "map", 결과) — 연결 수만큼이 아니다).
  * 그림의 서버 상자 · 컨테이너: 같은 바퀴에 관측 서버의 자원 지표(`GET /metrics/latest`)를 나란히 부른다(추적 ID 는 따로 — 바퀴마다 새 값 둘 ·
  * 실패는 `cell=containers` 로그 1줄 · 받지 못해도 통신 지도는 그대로 — 그 까닭만 실린다). 같은 사건(`event: map`)에 실려 30초마다 함께 간다.
+ * 감시의 표시: 같은 바퀴에 관측 서버의 규칙(`GET /watch/rules`) · 알림 서버의 헬스 감시(`GET /monitors`)를 나란히 부르고, 로그의 시 단위 통계(`GET /logs/stats`)는
+ * 5분에 한 번만 부른다(그 사이는 마지막으로 받은 값 — 받지 못했으면 다음 바퀴에 다시). 조회마다 추적 ID 가 따로 · 실패도 따로(`cell=watch_rules` ·
+ * `cell=monitors` · `cell=log_hours` 로그 1줄 — 받지 못한 것은 그 출처만 "받지 못함"으로 실린다 · 지도를 실패시키지 않는다).
  * 의존의 선(⑬ T9d): 같은 흐름에 의존 허브의 사건마다 `event: dependencies` · `data: <사건 JSON 한 줄>`(id 줄 없음) — 통신 지도의 허브와 따로 돈다.
  * 멈출 때(SIGTERM · SIGINT — instrumentation 의 register() 가 프로세스에 한 번 물린다): 허브를 멈추고 열린 흐름을 모두 닫는다(사건 · 주석 줄 없이 —
  * 브라우저는 끊김을 보고 5초 뒤 새 자리에 다시 붙는다). 열린 흐름이 프로세스를 붙잡아 멈춤이 늦어지지 않게. 그 뒤의 새 흐름은 503 `shutting_down`. */
@@ -21,6 +24,8 @@ import { createTrafficStreamRegistry, type TrafficStreamRegistry } from "@/featu
 import { parseTrafficMapRange, trafficMapWindow, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
 import { createResourceMetricsClient } from "@/features/resources/lib/resource-metrics-client";
 import { buildTrafficMapView, trafficContainerSnapshotOf, type TrafficContainerSnapshot, type TrafficMapView } from "@/features/traffic-map/lib/traffic-map-view";
+import { createTrafficWatchClient, type TrafficWatchClient } from "@/features/traffic-map/lib/traffic-watch-client";
+import type { LogHoursView, TrafficWatchSnapshot, WatchReceived } from "@/features/traffic-map/lib/traffic-watch-sources";
 import { readServerConfig } from "@/shared/config/server-config";
 import { log } from "@/shared/lib/logger";
 import { errorResponse } from "@/shared/lib/responses";
@@ -58,7 +63,7 @@ export interface TrafficStreamOptions {
  * 컨테이너(자원 지표)는 따로의 범위에서 나란히 부르고 둘을 다 기다린다 — 자원 지표가 늦으면 지도의 사건도 그만큼(자원 지표의 기한 5초까지) 늦는다.
  * 지도의 결과를 바꾸거나 실패시키지는 않는다(지도가 실패하면 지도의 실패 그대로 · 자원 지표의 실패는 "받지 못함"으로 지도에 실린다). */
 async function loadTrafficMap(range: TrafficMapRange): Promise<UpstreamResult<TrafficMapView>> {
-  const [snapshot, containers] = await Promise.all([
+  const [snapshot, containers, watch] = await Promise.all([
     runWithRequestId(newRequestId(), async () => {
       const config = readServerConfig();
       let result: UpstreamResult<TrafficMapSnapshot>;
@@ -74,8 +79,9 @@ async function loadTrafficMap(range: TrafficMapRange): Promise<UpstreamResult<Tr
       return result;
     }),
     loadTrafficContainers(),
+    loadTrafficWatch(),
   ]);
-  return snapshot.ok ? { ok: true, value: buildTrafficMapView(snapshot.value, containers) } : snapshot;
+  return snapshot.ok ? { ok: true, value: buildTrafficMapView(snapshot.value, containers, watch) } : snapshot;
 }
 
 /** 서버마다의 컨테이너(관측 서버 `GET /metrics/latest`) — 바퀴마다 새 추적 ID 의 범위 · 실패는 앱 로그 1줄(`cell=containers`) · 던지지 않는다(던지면 받지 못함으로). */
@@ -93,6 +99,45 @@ async function loadTrafficContainers(): Promise<TrafficContainerSnapshot> {
       return { ok: false, reason: "unreachable" };
     }
   });
+}
+
+/** 로그의 시 단위 통계를 다시 부르는 간격 — 그 사이는 마지막으로 받은 값을 쓴다(받지 못했으면 다음 바퀴에 다시 부른다). */
+export const LOG_HOURS_REFRESH_MILLISECONDS = 5 * 60_000;
+/** 마지막 통계 조회(진행 중이면 settled null). 프로세스에 하나 — 기간이 달라도 같은 통계(최근 24시간)다. */
+let logHoursCall: { at: number; pending: Promise<WatchReceived<LogHoursView>>; settled: WatchReceived<LogHoursView> | null } | null = null;
+
+/** 조회 하나를 새 추적 ID 의 범위에서 — 실패는 앱 로그 1줄(`cell=<칸>` · 까닭 낱말과 상태만). 던지지 않는다(던지면 unreachable 의 받지 못함). */
+function watchCall<Value>(cell: string, call: () => Promise<WatchReceived<Value>>): Promise<WatchReceived<Value>> {
+  return runWithRequestId(newRequestId(), async () => {
+    let result: WatchReceived<Value>;
+    try {
+      result = await call();
+    } catch {
+      result = { ok: false, reason: "unreachable", status: null };
+    }
+    if (!result.ok) void log(currentRequestId(), `screen:traffic cell=${cell} upstream=${result.reason}${result.status !== null ? ` status=${result.status}` : ""}`, "warning");
+    return result;
+  });
+}
+
+/** 감시의 출처 셋 — 규칙 · 헬스 감시는 바퀴마다, 로그의 시 단위 통계는 5분에 한 번(진행 중이면 그 조회를 함께 기다린다). 설정은 그때 읽는다. */
+async function loadTrafficWatch(): Promise<TrafficWatchSnapshot> {
+  const config = readServerConfig();
+  const client: TrafficWatchClient = createTrafficWatchClient({
+    observeUrl: config.observeUrl, observeSecret: config.observeSecret, alertUrl: config.alertUrl, alertSecret: config.alertSecret,
+    fetch: (input, init) => fetch(input, init),
+  });
+  const now = Date.now();
+  const reusable = logHoursCall !== null && (logHoursCall.settled === null || (logHoursCall.settled.ok && now - logHoursCall.at < LOG_HOURS_REFRESH_MILLISECONDS));
+  if (!reusable) {
+    const call = { at: now, pending: watchCall("log_hours", () => client.logHours()), settled: null as WatchReceived<LogHoursView> | null };
+    call.pending.then((result) => { call.settled = result; });
+    logHoursCall = call;
+  }
+  const [rules, monitors, logHours] = await Promise.all([
+    watchCall("watch_rules", () => client.watchRules()), watchCall("monitors", () => client.monitors()), logHoursCall!.pending,
+  ]);
+  return { rules, monitors, logHours };
 }
 
 // 프로세스에 하나씩 — globalThis 에 둔다(개발 모드의 모듈 재로딩 · 라우트별 묶음 · instrumentation 의 묶음에서도 같은 인스턴스)

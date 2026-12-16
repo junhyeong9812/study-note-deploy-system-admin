@@ -71,13 +71,13 @@ export const CONTAINERS_READ_AT = "2026-11-25T04:12:34.000Z";
 export function containerServer(server: string, containers: readonly { name: string; project: string | null; state: string | null }[] | null,
                                 options: { stale?: boolean | null; ageMilliseconds?: number | null } = {}): TrafficContainerServerView {
   return {
-    server, stale: options.stale === undefined ? false : options.stale, ageMilliseconds: options.ageMilliseconds === undefined ? 20_000 : options.ageMilliseconds,
-    containers: containers === null ? null : containers.map((container) => ({ ...container })),
+    server, measuredAt: null, stale: options.stale === undefined ? false : options.stale, ageMilliseconds: options.ageMilliseconds === undefined ? 20_000 : options.ageMilliseconds,
+    containers: containers === null ? null : containers.map((container) => ({ cpuPct: null, memUsed: null, restarts: null, ...container })),
   };
 }
 
 export function containersOk(servers: TrafficContainerServerView[], readAt = CONTAINERS_READ_AT): TrafficContainerSnapshot {
-  return { ok: true, readAt, servers };
+  return { ok: true, readAt, servers, firing: [] };
 }
 
 /** 운영의 컨테이너 31 — 서버마다 stale 만 바꿀 수 있다. */
