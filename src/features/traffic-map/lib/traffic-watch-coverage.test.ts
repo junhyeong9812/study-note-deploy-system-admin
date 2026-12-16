@@ -540,6 +540,28 @@ describe("누르면 그 컨테이너의 감시를 자세히 보인다", () => {
   });
 });
 
+describe("미래 시각은 신선한 것으로 보지 않는다", () => {
+  const statsAt = (hour: string) => () => envelope({ counts: [{ hour, service: "admin", level: "info", count: 2 }], from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z" });
+
+  it("미래 시각은 신선한 것으로 보지 않는다 - 판정 · 마지막 수신 · 시간대가 지금보다 1분 넘게 미래면 최근이 아니다(대조: 30초의 어긋남 · 지금의 시간대는 최근)", async () => {
+    const judgedAt = async (lastJudgedAt: string) => built(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ lastJudgedAt })) })).coverage.logJudgedNow;
+    expect(await judgedAt("2026-11-25T04:20:05.000Z")).toBe(false);
+    expect(await judgedAt("2026-11-25T04:10:35.000Z")).toBe(true);
+
+    const receivedAt = async (lastReceivedAt: string) => {
+      const services = productionLogSilentServices().map((line) => (line.service === "backend" ? { ...line, last_received_at: lastReceivedAt } : line));
+      return watchOf(built(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ services, judging: false })) })).coverage, "ci-agent-158/backend-app-blue").log.state;
+    };
+    expect(await receivedAt("2026-11-25T05:10:05.000Z")).not.toBe("recent");
+    expect(await receivedAt("2026-11-25T04:10:35.000Z")).toBe("recent");
+
+    const hourState = async (hour: string) => watchOf(built(await productionWatchView({ logs: statsAt(hour) })).coverage, "ci-agent-9/admin-app-blue").log.state;
+    expect(await hourState("2026-11-25T07:00:00Z")).not.toBe("recent");
+    expect(await hourState("2026-11-25T04:00:00Z")).toBe("recent");
+    expect(await hourState("2026-11-25T03:00:00Z")).toBe("recent");
+  });
+});
+
 describe("받지 못한 값은 받지 못함으로 보인다", () => {
   const NOT_ZERO_OR_OK = /^(0|0\.0%|0 B|0회|정상|발화 아님)$/;
 

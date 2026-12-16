@@ -92,6 +92,8 @@ export const RESOURCE_RULE_LABELS: Readonly<Record<string, string>> = {
 export const LOG_RECENT_MILLISECONDS = 2 * 60 * 60_000;
 /** 로그 무소식 감시의 판정이 "지금의 사실"인 나이 — 판정이 이보다 오래됐으면 보류로 읽는다(관측 서버의 판정 바퀴 30초의 세 배). */
 export const LOG_JUDGED_FRESH_MILLISECONDS = 90_000;
+/** 지금보다 미래인 시각을 받아들이는 폭 — 서버 사이의 시계 차. 이보다 미래면 시계 어긋남이나 깨진 값이라 신선하다고 보지 않는다. */
+export const FUTURE_TOLERANCE_MILLISECONDS = 60_000;
 
 // ── 갈래 ──
 
@@ -183,7 +185,7 @@ export function formatWatchDuration(milliseconds: number): string {
 function isFresh(at: string | null, referenceAt: number, window: number): boolean {
   if (at === null) return false;
   const time = Date.parse(at);
-  return !Number.isNaN(time) && referenceAt - time <= window;
+  return !Number.isNaN(time) && referenceAt - time <= window && time - referenceAt <= FUTURE_TOLERANCE_MILLISECONDS;
 }
 
 /** 칩의 표시 넷의 글자 · 결 · 글. */
@@ -254,7 +256,8 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
         else if (silentLine !== null && logJudgedNow === true && silentLine.firing === true) logState = "absent";
         else if (silentLine !== null) logState = isFresh(silentLine.lastReceivedAt, reference, LOG_RECENT_MILLISECONDS) ? "recent" : "absent";
         else if (logHours.ok) {
-          logState = hourLine !== null && isFresh(new Date(Date.parse(hourLine.lastHourAt) + 3_600_000).toISOString(), reference, LOG_RECENT_MILLISECONDS) ? "recent"
+          // 시간대는 시작 시각으로 잰다(지금의 시간대는 끝이 원래 미래다) — 끝이 창 안 = 시작이 창 + 1시간 안
+          logState = hourLine !== null && isFresh(hourLine.lastHourAt, reference, LOG_RECENT_MILLISECONDS + 3_600_000) ? "recent"
             : notSilentTarget ? "quiet" : "absent";
         } else logState = "unknown";
         // 통신
