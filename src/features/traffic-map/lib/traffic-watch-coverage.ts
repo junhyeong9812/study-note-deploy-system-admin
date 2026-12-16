@@ -197,7 +197,7 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
   const logTexts: Readonly<Record<LogState, Omit<WatchFacet, "facet">>> = {
     recent: { glyph: "✓", tone: "ok", text: "로그 최근 2시간 안에 들어옴" },
     absent: { glyph: "✕", tone: "problem", text: "로그를 보내는 대상인데 안 들어옴" },
-    quiet: { glyph: "○", tone: "neutral", text: "로그 최근 2시간에 없음 · 무소식 감시 대상 아님" },
+    quiet: { glyph: "조", tone: "neutral", text: "로그 최근 2시간에 없음 · 무소식 감시 대상 아님" },
     not_sending: { glyph: "–", tone: "neutral", text: "로그를 보내지 않는 컨테이너" },
     active_slot: { glyph: "활", tone: "neutral", text: "로그는 활성 자리가 보냄" },
     unknown: { glyph: "?", tone: "unknown", text: "로그 받지 못함" },

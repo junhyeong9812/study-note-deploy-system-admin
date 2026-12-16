@@ -177,10 +177,10 @@ describe("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 
     const services = productionLogSilentServices().map((line) => (line.service === "front" ? { ...line, last_received_at: "2026-11-25T01:10:00.000Z" } : line));
     const html = await render(await productionWatchView({ logs: stats, rules: () => envelope(observeWatchRulesData({ services })) }));
     const svg = svgOf(html);
-    expect(marksOf(svg, "admin-app-blue", "ci-agent-9").facets.log).toEqual(["○", "neutral"]);
-    expect(marksOf(svg, "ci-cd-master", "ci-agent-9").facets.log).toEqual(["○", "neutral"]);
+    expect(marksOf(svg, "admin-app-blue", "ci-agent-9").facets.log).toEqual(["조", "neutral"]);
+    expect(marksOf(svg, "ci-cd-master", "ci-agent-9").facets.log).toEqual(["조", "neutral"]);
     expect(marksOf(svg, "front-app-blue", "ci-agent-9").facets.log).toEqual(["✕", "problem"]);
-    expect(html).toContain("○ 조용함(무소식 감시 대상 아님)");
+    expect(html).toContain("조 조용함(무소식 감시 대상 아님)");
   });
 });
 
