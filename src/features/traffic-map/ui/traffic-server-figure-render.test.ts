@@ -357,7 +357,7 @@ describe("선", () => {
   });
 });
 
-describe("상태 낱말 · 값의 낡음을 모름", () => {
+describe("상태 낱말 · 값의 낡음을 모름 · 컨테이너 없음", () => {
   it("목록 밖의 상태 낱말은 '상태 모름' 칩이고 원문은 그림 어디에도 없다(글 · title · data 속성) — 목록 안의 낱말은 '멈춤(낱말)'", async () => {
     const unknownWords = ["Up 3 hours", "weird-state-zz", "10.20.30.40 failing", "q".repeat(200)];
     const svg = svgOf(await render(viewOf([], containersOk([containerServer("ci-agent-158", [
@@ -395,6 +395,11 @@ describe("상태 낱말 · 값의 낡음을 모름", () => {
     expect(freshBox).toMatch(/_chipRunning_/);
   });
 
+  it("컨테이너가 정말 없는 서버는 '컨테이너 없음' — 목록이 없는 서버는 '컨테이너 정보 없음'", async () => {
+    const svg = svgOf(await render(viewOf([], containersOk([containerServer("ci-agent-158", []), containerServer("ci-agent-164", null)]))));
+    expect(textOf(boxFragment(svg, "ci-agent-158"))).toBe("서버 158 컨테이너 없음");
+    expect(textOf(boxFragment(svg, "ci-agent-164"))).toBe("서버 164 컨테이너 정보 없음");
+  });
 });
 
 describe("표와 그림의 클래스", () => {
