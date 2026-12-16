@@ -299,12 +299,12 @@ describe("선", () => {
     expect(fromOf("front→backend:request")).toEqual({ kind: "group", key: "ci-agent-9/front" });
   });
 
-  it("요청이 많은 선이 더 굵다 — 0~3 의 넷, 가장 많은 선이 3 · 0건은 0 · 로그 눈금의 네 칸 경계(가장 많은 선 255 건: 3 · 15 · 63)", () => {
-    const counts = [255, 64, 62, 16, 14, 4, 2, 1, 0];
+  it("요청이 많은 선이 더 굵다 — 0~3 의 넷, 가장 많은 선이 3 · 0건은 0 · 로그 눈금의 네 칸 경계(가장 많은 선 255 건: 3 · 15 · 63 — 경계의 안쪽과 바깥쪽)", () => {
+    const counts = [255, 64, 63, 62, 16, 15, 14, 4, 3, 2, 1, 0];
     const map = buildTrafficServerMap(viewOf(counts.map((count, index) =>
       edgeWithShares({ caller: "front", service: `svc-${index}`, count, status: { "2xx": count, "3xx": 0, "4xx": 0, "5xx": 0, other: 0 } }, [{ server: "ci-agent-158" }])), productionContainerSnapshot()));
     const weightOf = (count: number) => linesOf(map, `front→svc-${counts.indexOf(count)}:request`)[0].weight;
-    expect(counts.map((count) => [count, weightOf(count)])).toEqual([[255, 3], [64, 3], [62, 2], [16, 2], [14, 1], [4, 1], [2, 0], [1, 0], [0, 0]]);
+    expect(counts.map((count) => [count, weightOf(count)])).toEqual([[255, 3], [64, 3], [63, 3], [62, 2], [16, 2], [15, 2], [14, 1], [4, 1], [3, 1], [2, 0], [1, 0], [0, 0]]);
     // 많을수록 굵기가 줄지 않는다
     const weights = counts.map(weightOf);
     for (let index = 1; index < weights.length; index += 1) expect(weights[index]).toBeLessThanOrEqual(weights[index - 1]);
