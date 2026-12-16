@@ -1,7 +1,7 @@
 /** 컨테이너마다 감시의 갈래 넷(순수 — 브라우저 조각도 쓴다: 서버 모듈 · 설정 · 클라이언트 · fetch 를 값으로 가져오지 않는다).
  * 그림 모델(traffic-server-boxes)의 칩 + 화면 모델(traffic-map-view — 자원 지표 · 통신 · 감시의 출처 셋) → 칩마다
  * - 자원 지표: 들어옴 / 오래됨 / 낡음을 모름 · 재시작 규칙이 이 컨테이너에 넘어 있는가.
- * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴 / 무소식 감시 대상이 아닌 서비스가 조용함 / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
+ * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴 / 무소식 감시 대상이 아닌 서비스가 조용함 / 조용한데 대상인지 모름(규칙을 받지 못함) / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
  * - 통신: 접속 기록을 읽음 / 읽지 못함 / 읽는 대상이 아님 / 이 서버의 수집이 밀림(읽는지 모름) / 이 서버의 수집 상태를 받지 못함.
  * - 헬스 감시: 직접 / 간접 / 없음 / (쉬는 자리) 활성 자리만 감시 + 지금 상태(감시 이름의 고정 표 — HEALTH_MONITOR_CONTAINERS).
  * 어느 갈래에서도 감시되지 않는 컨테이너(자원 지표뿐)를 가르고, 표에 없거나 지도의 컨테이너와 잇지 못한 감시는 따로 낸다.
@@ -111,8 +111,9 @@ export interface WatchFacet {
 }
 
 export type ResourceState = "in" | "stale" | "freshness_unknown";
-/** quiet 최근에 로그가 없지만 무소식 감시의 대상이 아닌 서비스(조용한 것이 정상일 수 있다 — 문제로 그리지 않는다) */
-export type LogState = "recent" | "absent" | "quiet" | "not_sending" | "active_slot" | "unknown";
+/** quiet 최근에 로그가 없지만 무소식 감시의 대상이 아닌 서비스(조용한 것이 정상일 수 있다 — 문제로 그리지 않는다) ·
+ * quiet_target_unknown 최근에 로그가 없는데 감시 규칙을 받지 못해 무소식 감시의 대상인지 모른다(정상으로도 문제로도 단정하지 않는다) */
+export type LogState = "recent" | "absent" | "quiet" | "quiet_target_unknown" | "not_sending" | "active_slot" | "unknown";
 /** behind 그 서버의 통신 수집이 밀렸거나 읽은 적이 없다(화면 모델의 behind) — 지금 읽고 있는지 모른다 */
 export type TrafficState = "read" | "unreadable" | "not_target" | "behind" | "unknown";
 export type HealthRelation = "direct" | "indirect" | "none" | "active_slot";
@@ -198,6 +199,7 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
     recent: { glyph: "✓", tone: "ok", text: "로그 최근 2시간 안에 들어옴" },
     absent: { glyph: "✕", tone: "problem", text: "로그를 보내는 대상인데 안 들어옴" },
     quiet: { glyph: "조", tone: "neutral", text: "로그 최근 2시간에 없음 · 무소식 감시 대상 아님" },
+    quiet_target_unknown: { glyph: "?", tone: "unknown", text: "로그 최근 2시간에 없음 · 무소식 감시의 대상인지 받지 못함" },
     not_sending: { glyph: "–", tone: "neutral", text: "로그를 보내지 않는 컨테이너" },
     active_slot: { glyph: "활", tone: "neutral", text: "로그는 활성 자리가 보냄" },
     unknown: { glyph: "?", tone: "unknown", text: "로그 받지 못함" },
@@ -258,7 +260,7 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
         else if (logHours.ok) {
           // 시간대는 시작 시각으로 잰다(지금의 시간대는 끝이 원래 미래다) — 끝이 창 안 = 시작이 창 + 1시간 안
           logState = hourLine !== null && isFresh(hourLine.lastHourAt, reference, LOG_RECENT_MILLISECONDS + 3_600_000) ? "recent"
-            : notSilentTarget ? "quiet" : "absent";
+            : !rules.ok ? "quiet_target_unknown" : notSilentTarget ? "quiet" : "absent";
         } else logState = "unknown";
         // 통신
         const collector = view.servers.find((candidate) => candidate.server === server);
@@ -403,7 +405,7 @@ function logRows(view: TrafficMapView, watch: ContainerWatch, coverage: TrafficW
     value: log.silentLine !== null ? (exact === null ? "보관 중인 로그(30일)에 없음" : timeText(exact ?? null))
       : !logHours.ok ? notReceivedText(logHours)
         : log.lastHourAt === null ? "최근 24시간 동안 없음" : `${timeText(log.lastHourAt)} 시간대(시 단위 통계)`,
-    tone: log.state === "absent" ? "problem" : log.state === "unknown" ? "unknown" : log.state === "quiet" ? "neutral" : undefined,
+    tone: log.state === "absent" ? "problem" : log.state === "unknown" || log.state === "quiet_target_unknown" ? "unknown" : log.state === "quiet" ? "neutral" : undefined,
   });
   if (!rules.ok) {
     rows.push({ label: "무소식 감시", value: notReceivedText(rules), tone: "unknown" });

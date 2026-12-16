@@ -228,6 +228,39 @@ describe("무소식 감시 대상이 아닌 서비스의 조용함은 문제로 
   });
 });
 
+describe("감시 규칙을 받지 못했으면 조용한 서비스를 문제로 단정하지 않는다", () => {
+  const quietHours = (services: readonly string[]) => () => envelope({
+    counts: services.map((service) => ({ hour: "2026-11-25T01:00:00Z", service, level: "info", count: 4 })), from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z",
+  });
+  const rulesFailed = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
+
+  it("감시 규칙을 받지 못했으면 조용한 서비스를 문제로 단정하지 않는다 - /watch/rules 503 · 최근 2시간의 통계에 없는 admin 은 모름의 결 · 대상인지 받지 못함의 글 · 자세히 보기도 같은 뜻", async () => {
+    const result = built(await productionWatchView({ rules: rulesFailed, logs: quietHours(["front"]) }));
+    for (const key of ["ci-agent-9/admin-app-blue", "ci-agent-9/ci-cd-master", "ci-agent-158/backend-app-blue"]) {
+      const facet = watchOf(result.coverage, key).facets[1];
+      expect(facet.tone, key).toBe("unknown");
+      expect(facet.glyph, key).toBe("?");
+      expect(facet.text, key).toBe("로그 최근 2시간에 없음 · 무소식 감시의 대상인지 받지 못함");
+    }
+    const admin = details(result, "ci-agent-9", "admin-app-blue");
+    const rows = admin.sections.find((section) => section.title === "로그")!.rows;
+    expect(rows.find((row) => row.label === "마지막 수신")!.tone).toBe("unknown");
+    expect(rows.find((row) => row.label === "마지막 수신")!.value).toBe("최근 24시간 동안 없음");
+    expect(rows.find((row) => row.label === "무소식 감시")).toMatchObject({ value: "받지 못함(서버 일시 장애 · HTTP 503)", tone: "unknown" });
+    for (const row of rows) expect(row.tone, row.label).not.toBe("problem");
+    // 규칙을 받지 못해도 최근에 들어온 서비스는 들어옴
+    const recent = built(await productionWatchView({ rules: rulesFailed }));
+    expect(watchOf(recent.coverage, "ci-agent-9/admin-app-blue").log.state).toBe("recent");
+  });
+
+  it("감시 규칙을 받지 못했으면 조용한 서비스를 문제로 단정하지 않는다 - 대조: 규칙을 받았으면 대상인 서비스는 안 들어옴 · 대상이 아닌 서비스는 조용함", async () => {
+    const services = productionLogSilentServices().map((line) => ({ ...line, last_received_at: "2026-11-25T01:10:00.000Z" }));
+    const result = built(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ services })), logs: quietHours(["front"]) }));
+    expect(watchOf(result.coverage, "ci-agent-158/backend-app-blue").facets[1]).toMatchObject({ glyph: "✕", tone: "problem" });
+    expect(watchOf(result.coverage, "ci-agent-9/admin-app-blue").facets[1]).toMatchObject({ glyph: "조", tone: "neutral" });
+  });
+});
+
 describe("헬스 감시를 직접 간접 없음으로 가른다", () => {
   it("헬스 감시를 직접 간접 없음으로 가른다 - 직접은 앱 · 간접은 구성 요소와 거쳐 가는 nginx · 없음은 alert 쪽", async () => {
     const { coverage } = built(await productionWatchView());
