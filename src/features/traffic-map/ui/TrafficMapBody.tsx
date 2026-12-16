@@ -284,7 +284,7 @@ function TrafficWatchPanel({ details, onClose }: { details: WatchDetails | null;
   );
 }
 
-/** 감시의 출처마다 받지 못한 까닭 · 로그 무소식 판정의 보류 · 컨테이너와 잇지 못한 감시 — 글로(role=note). */
+/** 감시의 출처마다 받지 못한 까닭 · 로그 무소식 판정의 보류(감시하는 대상이 있을 때만) · 컨테이너와 잇지 못한 감시 — 글로(role=note). */
 function WatchNotes({ view, coverage }: { view: TrafficMapView; coverage: TrafficWatchCoverage }) {
   const { rules, monitors, logHours } = view.watch;
   const sources: [string, WatchReceived<unknown>][] = [
@@ -295,7 +295,7 @@ function WatchNotes({ view, coverage }: { view: TrafficMapView; coverage: Traffi
       {sources.filter(([, received]) => !received.ok).map(([name, received]) => (
         <p key={name} className={styles.note} role="note" data-watch-source-failure={name}>{`${name}: ${notReceivedText(received)} — 그 갈래는 "받지 못함"(?)으로 보입니다`}</p>
       ))}
-      {rules.ok && coverage.logJudgedNow === false && (
+      {rules.ok && coverage.logJudgedNow === false && (rules.value.logSilent.services.length > 0 || rules.value.logSilent.all !== null) && (
         <p className={styles.note} role="note">
           {`로그 무소식 감시의 판정이 보류 중입니다 — 마지막 판정 ${rules.value.logSilent.lastJudgedAt === null ? "없음" : formatKoreanLogTime(rules.value.logSilent.lastJudgedAt)} · 발화는 지금의 사실로 보이지 않습니다`}
         </p>

@@ -269,6 +269,17 @@ describe("누르면 그 컨테이너의 감시를 자세히 보인다", () => {
   });
 });
 
+describe("무소식 감시가 꺼져 있으면 판정 보류를 알리지 않는다", () => {
+  it("무소식 감시가 꺼져 있으면 판정 보류를 알리지 않는다 - 대상이 없고 전체 감시도 없으면 보류의 글이 없다(대조: 전체 감시만 있어도 · 서비스만 있어도 알린다)", async () => {
+    const off = await render(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ judging: false, lastJudgedAt: null, services: [], all: null })) }));
+    expect(off).not.toContain("판정이 보류 중입니다");
+    const allOnly = await render(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ judging: false, services: [] })) }));
+    expect(allOnly).toContain("판정이 보류 중입니다");
+    const servicesOnly = await render(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ judging: false, all: null })) }));
+    expect(servicesOnly).toContain("판정이 보류 중입니다");
+  });
+});
+
 describe("받지 못한 값은 받지 못함으로 보인다", () => {
   it("받지 못한 값은 받지 못함으로 보인다 - /monitors 실패 → 헬스 칸이 받지 못함 · /logs/stats 실패 → 로그 칸이 받지 못함 · 그 까닭의 글", async () => {
     const failed = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
