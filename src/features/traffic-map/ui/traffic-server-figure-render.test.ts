@@ -357,6 +357,30 @@ describe("선", () => {
   });
 });
 
+describe("상태 낱말", () => {
+  it("목록 밖의 상태 낱말은 '상태 모름' 칩이고 원문은 그림 어디에도 없다(글 · title · data 속성) — 목록 안의 낱말은 '멈춤(낱말)'", async () => {
+    const unknownWords = ["Up 3 hours", "weird-state-zz", "10.20.30.40 failing", "q".repeat(200)];
+    const svg = svgOf(await render(viewOf([], containersOk([containerServer("ci-agent-158", [
+      ...unknownWords.map((state, index) => ({ name: `odd-${index}`, project: project("backend"), state })),
+      { name: "odd-empty", project: project("backend"), state: "" },
+      { name: "backend-paused", project: project("backend"), state: "paused" },
+      { name: "backend-created", project: project("backend"), state: "created" },
+    ])]))));
+    const chips = Object.fromEntries(elementsWith(svg, "data-container").map((chip) => [chip["data-container"], [chip["data-container-kind"], chip["data-container-state"]]]));
+    for (const name of [...unknownWords.map((_word, index) => `odd-${index}`), "odd-empty"]) {
+      expect(chips[name], name).toEqual(["unknown", "unrecognized"]);
+      expect(textOf(groupFragment(svg, `data-container="${name}"`)), name).toBe(`${name} · 상태 모름`);
+      expect(groupFragment(svg, `data-container="${name}"`), name).toMatch(/_chipUnknown_/);
+    }
+    for (const word of unknownWords) expect(decode(svg)).not.toContain(word);
+    expect(decode(svg)).not.toMatch(IPV4);
+    expect(textOf(groupFragment(svg, 'data-container="backend-paused"'))).toBe("backend-paused · 멈춤(paused)");
+    expect(chips["backend-created"]).toEqual(["stopped", "created"]);
+  });
+
+
+});
+
 describe("표와 그림의 클래스", () => {
   it("표의 '(목록 밖)' 과 그림의 상자 밖 마디 이름은 서로 다른 클래스를 쓴다 — 표의 글이 그림의 꾸밈을 받지 않는다", async () => {
     const html = await render(viewOf([edgeWithShares({ caller: "batch-job", service: "backend" }, [{ server: "ci-agent-158" }])], productionContainerSnapshot()));

@@ -201,6 +201,39 @@ describe("칩", () => {
   });
 });
 
+describe("상태 낱말 — 도커의 닫힌 목록만 그 낱말로", () => {
+  /** [받은 상태, 칩의 갈래, 칩에 실리는 상태] — 쉬는 자리를 가르지 않게 자리가 아닌 이름(`word-<차례>`)에 하나씩. */
+  const cases: [string | null, string, string | null][] = [
+    ["created", "stopped", "created"], ["running", "running", "running"], ["restarting", "stopped", "restarting"], ["paused", "stopped", "paused"],
+    ["exited", "stopped", "exited"], ["removing", "stopped", "removing"], ["dead", "stopped", "dead"],
+    ["Up 3 hours", "unknown", "unrecognized"], ["weird-state-zz", "unknown", "unrecognized"], ["", "unknown", "unrecognized"],
+    ["10.20.30.40 failing", "unknown", "unrecognized"], ["q".repeat(200), "unknown", "unrecognized"], ["RUNNING", "unknown", "unrecognized"],
+    [null, "unknown", null],
+  ];
+
+  it("낱말마다의 갈래 — 목록 안은 지금의 판정 그대로 · 목록 밖(모르는 낱말 · 빈 글자 · 긴 글 · 주소가 든 글)은 상태 모름이고 원문을 싣지 않는다", () => {
+    const view = viewOf([], containersOk([containerServer("ci-agent-158",
+      cases.map(([state], index) => ({ name: `word-${index}`, project: project("backend"), state })))]));
+    const chips = buildTrafficServerMap(view).boxes[0].groups.flatMap((group) => group.containers ?? []);
+    expect(cases.map(([state], index) => {
+      const chip = chips.find((candidate) => candidate.name === `word-${index}`)!;
+      return [state, chip.kind, chip.state];
+    })).toEqual(cases);
+  });
+
+  it("목록 밖 낱말의 자리는 쉬는 자리를 만들지 않는다 — 다른 자리가 실행 중이어도 상태 모름(대조: exited 면 쉬는 자리)", () => {
+    const view = viewOf([], containersOk([containerServer("ci-agent-9", [
+      { name: "front-app-blue", project: project("front"), state: "running" },
+      { name: "front-app-green", project: project("front"), state: "Exited (0) 2 hours ago" },
+      { name: "admin-app-blue", project: project("admin"), state: "running" },
+      { name: "admin-app-green", project: project("admin"), state: "exited" },
+    ])]));
+    expect(chipKinds(buildTrafficServerMap(view), "ci-agent-9")).toEqual({
+      "front-app-blue": "running", "front-app-green": "unknown", "admin-app-blue": "running", "admin-app-green": "idle_slot",
+    });
+  });
+});
+
 describe("없는 정보", () => {
   it("컨테이너 정보가 없어도 서비스는 보인다 — 통신은 아는데 자원 지표에 없는 서버 · 서비스는 상자와 묶음이 있고 칩은 없다(null)", () => {
     const view = viewOf([

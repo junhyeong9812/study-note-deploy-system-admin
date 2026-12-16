@@ -76,6 +76,7 @@ export function chipTextOf(chip: ContainerChip): string {
   if (chip.kind === "idle_slot") notes.push("쉬는 자리");
   if (chip.kind === "stopped") notes.push(`멈춤(${chip.state ?? "상태 없음"})`);
   if (chip.kind === "unknown" && chip.state === null) notes.push("상태 없음");
+  if (chip.kind === "unknown" && chip.state === "unrecognized") notes.push("상태 모름");
   if (chip.unreadable) notes.push("통신 못 읽음");
   return [chip.name, ...notes].join(" · ");
 }

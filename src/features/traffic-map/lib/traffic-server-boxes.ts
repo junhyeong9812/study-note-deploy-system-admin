@@ -4,7 +4,8 @@
  *   TRAFFIC_SERVER_ORDER 의 차례, 표에 없는 서버는 그 뒤 글자순. 머리글은 "서버 9" 꼴(표에 없는 서버는 이름 그대로).
  * - 서비스 묶음: 그 서버의 컨테이너를 compose 프로젝트로 묶고 통신의 서비스 이름을 붙인다(serviceOfContainer) — 이어지지 않으면 "그 밖"(service null).
  *   컨테이너 목록이 없는 서비스(자원 지표에 없음 · 받지 못함)는 선의 서버별 몫이나 이름의 표(SERVICE_HOME_SERVERS)로 묶음만 놓는다(칩 없음 — containers null).
- * - 칩: 실행 중 · 쉬는 자리(블루/그린의 다른 자리가 실행 중인데 exited) · 멈춤 · 상태 모름(값이 오래된 서버 · 상태 없음 — 마지막 값을 지금으로 단정하지 않는다).
+ * - 칩: 실행 중 · 쉬는 자리(블루/그린의 다른 자리가 실행 중인데 exited) · 멈춤 · 상태 모름(값이 오래된 서버 · 상태 없음 · 도커의 닫힌 목록 밖의 낱말 —
+ *   마지막 값을 지금으로 단정하지 않는다 · 목록 밖의 낱말은 원문을 싣지 않는다).
  * - 선: 부른 쪽 묶음 → 받는 쪽 묶음. 받는 쪽의 서버는 선의 서버별 몫(by_server)으로 — 서버마다 선 하나 · 그 서버의 수로. 몫이 없으면(옛 관측 서버) 이름으로 정하고
  *   여러 서버에 있으면 한 곳(차례의 앞)으로 그린 뒤 mergedServices 에 적는다. 부른 쪽은 그 이름의 묶음이 한 서버에만 있을 때 그곳 — 여러 곳이면
  *   "서버를 가르지 못함", 없으면 "서버를 모름"의 상자 밖 마디. edge · outside 는 늘 상자 밖 마디. */
@@ -36,13 +37,26 @@ export const SERVICE_GROUP_ORDER: readonly string[] = ["front", "admin", "backen
 /** 서버에 속하지 않는 이름 — 늘 상자 밖 마디(맨 왼쪽). */
 export const OUTSIDE_TRAFFIC_NAMES: readonly string[] = ["edge", "outside"];
 
-/** running 실행 중 · idle_slot 블루/그린의 쉬는 자리 · stopped 멈춤(문제) · unknown 상태 모름(값이 오래됐거나 상태가 없다). */
+/** 도커의 컨테이너 상태 — 닫힌 목록(docker inspect 의 State.Status). 이 밖의 낱말은 상태 모름(원문을 싣지 않는다). */
+export const DOCKER_CONTAINER_STATES = ["created", "running", "restarting", "paused", "exited", "removing", "dead"] as const;
+export type DockerContainerState = (typeof DOCKER_CONTAINER_STATES)[number];
+
+/** 칩에 싣는 상태 — 목록의 낱말 · unrecognized 목록 밖의 낱말(원문은 버린다) · null 상태 없음. */
+export type ContainerChipState = DockerContainerState | "unrecognized" | null;
+
+/** 받은 상태 낱말 → 칩에 싣는 상태. */
+export function containerChipStateOf(state: string | null): ContainerChipState {
+  if (state === null) return null;
+  return (DOCKER_CONTAINER_STATES as readonly string[]).includes(state) ? state as DockerContainerState : "unrecognized";
+}
+
+/** running 실행 중 · idle_slot 블루/그린의 쉬는 자리 · stopped 멈춤(문제) · unknown 상태 모름(값이 오래됐거나 상태가 없거나 목록 밖의 낱말이다). */
 export type ContainerChipKind = "running" | "idle_slot" | "stopped" | "unknown";
 
 export interface ContainerChip {
   name: string;
-  /** 받은 상태 낱말 그대로(없으면 null) */
-  state: string | null;
+  /** 도커의 닫힌 목록의 낱말 · 목록 밖이면 unrecognized(원문을 싣지 않는다) · 없으면 null */
+  state: ContainerChipState;
   kind: ContainerChipKind;
   /** 통신 수집이 이 컨테이너를 읽지 못했다(`<컨테이너>:unreadable`) */
   unreadable: boolean;
@@ -162,9 +176,10 @@ function byOrder(order: readonly string[]) {
   return (left: string, right: string) => orderIndex(order, left) - orderIndex(order, right) || (left < right ? -1 : left > right ? 1 : 0);
 }
 
-/** 칩의 갈래 — 값이 오래된 서버면 상태 모름(fresh 가 아니면 실행 중의 색을 쓰지 않는다). */
+/** 칩의 갈래 — 값이 오래된 서버 · 상태 없음 · 목록 밖의 낱말이면 상태 모름(fresh 가 아니면 실행 중의 색을 쓰지 않는다). */
 function chipKindOf(container: TrafficContainerView, siblings: readonly TrafficContainerView[], fresh: boolean): ContainerChipKind {
-  if (!fresh || container.state === null) return "unknown";
+  const state = containerChipStateOf(container.state);
+  if (!fresh || state === null || state === "unrecognized") return "unknown";
   if (container.state === "running") return "running";
   const base = slotBaseOf(container.name);
   const otherSlotRunning = base !== null && siblings.some((other) => other.name !== container.name && slotBaseOf(other.name) === base && other.state === "running");
@@ -232,7 +247,7 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
       for (const container of entry.containers ?? []) {
         const group = groupOf(entry.server, serviceOfContainer(container, serviceNames));
         group.containers = [...(group.containers ?? []), {
-          name: container.name, state: container.state, kind: chipKindOf(container, entry.containers ?? [], fresh), unreadable: false,
+          name: container.name, state: containerChipStateOf(container.state), kind: chipKindOf(container, entry.containers ?? [], fresh), unreadable: false,
         }];
       }
     }
