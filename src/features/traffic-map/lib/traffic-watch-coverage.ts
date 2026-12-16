@@ -184,30 +184,30 @@ function isFresh(at: string | null, referenceAt: number, window: number): boolea
 /** 칩의 표시 넷의 글자 · 결 · 글. */
 function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
   const resource: WatchFacet = watch.resource.restartsFiring === true ? { facet: "resource", glyph: "!", tone: "problem", text: "자원 지표 들어옴 · 재시작 규칙 발화" }
-    : watch.resource.state === "in" ? { facet: "resource", glyph: "●", tone: "ok", text: "자원 지표 들어옴" }
-      : watch.resource.state === "stale" ? { facet: "resource", glyph: "◌", tone: "unknown", text: "자원 지표 오래됨" }
+    : watch.resource.state === "in" ? { facet: "resource", glyph: "✓", tone: "ok", text: "자원 지표 들어옴" }
+      : watch.resource.state === "stale" ? { facet: "resource", glyph: "…", tone: "unknown", text: "자원 지표 오래됨" }
         : { facet: "resource", glyph: "?", tone: "unknown", text: "자원 지표의 낡음을 모름" };
   const logTexts: Readonly<Record<LogState, Omit<WatchFacet, "facet">>> = {
-    recent: { glyph: "●", tone: "ok", text: "로그 최근 2시간 안에 들어옴" },
+    recent: { glyph: "✓", tone: "ok", text: "로그 최근 2시간 안에 들어옴" },
     absent: { glyph: "✕", tone: "problem", text: "로그를 보내는 대상인데 안 들어옴" },
-    not_sending: { glyph: "○", tone: "neutral", text: "로그를 보내지 않는 컨테이너" },
-    active_slot: { glyph: "◇", tone: "neutral", text: "로그는 활성 자리가 보냄" },
+    not_sending: { glyph: "–", tone: "neutral", text: "로그를 보내지 않는 컨테이너" },
+    active_slot: { glyph: "활", tone: "neutral", text: "로그는 활성 자리가 보냄" },
     unknown: { glyph: "?", tone: "unknown", text: "로그 받지 못함" },
   };
   const trafficTexts: Readonly<Record<TrafficState, Omit<WatchFacet, "facet">>> = {
-    read: { glyph: "●", tone: "ok", text: "통신 접속 기록을 읽음" },
+    read: { glyph: "✓", tone: "ok", text: "통신 접속 기록을 읽음" },
     unreadable: { glyph: "✕", tone: "problem", text: "통신 접속 기록을 읽지 못함" },
-    not_target: { glyph: "○", tone: "neutral", text: "통신을 읽는 대상이 아님" },
+    not_target: { glyph: "–", tone: "neutral", text: "통신을 읽는 대상이 아님" },
     unknown: { glyph: "?", tone: "unknown", text: "통신 수집 상태 받지 못함" },
   };
   const { relation, status } = watch.health;
   const relationText = relation === "direct" ? "직접" : relation === "indirect" ? "간접" : "";
-  const health: Omit<WatchFacet, "facet"> = relation === "none" ? { glyph: "○", tone: "neutral", text: "헬스 감시 없음" }
-    : relation === "active_slot" ? { glyph: "◇", tone: "neutral", text: "헬스 감시 활성 자리만 감시" }
+  const health: Omit<WatchFacet, "facet"> = relation === "none" ? { glyph: "–", tone: "neutral", text: "헬스 감시 없음" }
+    : relation === "active_slot" ? { glyph: "활", tone: "neutral", text: "헬스 감시 활성 자리만 감시" }
       : status === "not_received" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 상태 받지 못함` }
         : status === "down" ? { glyph: "✕", tone: "problem", text: `헬스 감시 ${relationText} · 장애` }
           : status === "unknown" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 확인 전` }
-            : { glyph: relation === "direct" ? "●" : "◐", tone: "ok", text: `헬스 감시 ${relationText} · 정상` };
+            : { glyph: relation === "direct" ? "직" : "간", tone: "ok", text: `헬스 감시 ${relationText} · 정상` };
   return [resource, { facet: "log", ...logTexts[watch.log.state] }, { facet: "traffic", ...trafficTexts[watch.traffic.state] }, { facet: "health", ...health }];
 }
 
@@ -425,18 +425,17 @@ function healthRows(view: TrafficMapView, watch: ContainerWatch): WatchDetailRow
     rows.push({ label: "걸린 감시", value: monitors.ok ? "없음 — 이 컨테이너를 보는 헬스 감시가 없다" : "표에 없음", tone: "neutral" });
     return rows;
   }
-  for (const link of health.monitors) {
-    const relation = link.relation === "direct" ? "직접" : "간접";
-    if (link.monitor === null) {
-      rows.push({ label: link.name, value: `${relation} · 상태 ${NOT_RECEIVED}`, tone: "unknown" });
-      continue;
-    }
-    const { status, downSince, reason } = link.monitor;
-    const statusText = status === "UP" ? "정상" : status === "DOWN" ? "장애" : "확인 전";
-    const parts = [relation, statusText, ...(downSince !== null ? [`${timeText(downSince)}부터`] : []), ...(reason.length > 0 ? [`까닭: ${reason}`] : [])];
-    rows.push({ label: link.name, value: parts.join(" · "), tone: status === "UP" ? "ok" : status === "DOWN" ? "problem" : "unknown" });
-  }
-  return rows;
+  return [...rows, ...health.monitors.map(monitorRow)];
+}
+
+/** 걸린 감시 한 줄 — 이름 · 직접/간접 · 상태 · 언제부터 · 까닭(가린 글자). */
+function monitorRow(link: LinkedMonitor): WatchDetailRow {
+  const relation = link.relation === "direct" ? "직접" : "간접";
+  if (link.monitor === null) return { label: link.name, value: `${relation} · 상태 ${NOT_RECEIVED}`, tone: "unknown" };
+  const { status, downSince, reason } = link.monitor;
+  const statusText = status === "UP" ? "정상" : status === "DOWN" ? "장애" : "확인 전";
+  const parts = [relation, statusText, ...(downSince !== null ? [`${timeText(downSince)}부터`] : []), ...(reason.length > 0 ? [`까닭: ${reason}`] : [])];
+  return { label: link.name, value: parts.join(" · "), tone: status === "UP" ? "ok" : status === "DOWN" ? "problem" : "unknown" };
 }
 
 function dependencyRows(watch: ContainerWatch, dependencies: readonly DependencyLine[] | null, server: string): WatchDetailRow[] {
@@ -508,9 +507,11 @@ export function containerWatchDetails(input: {
 export function groupWatchDetails(input: { view: TrafficMapView; box: ServerBox; group: ServiceGroup; coverage: TrafficWatchCoverage }): WatchDetails {
   const { view, box, group, coverage } = input;
   const watches = (group.containers ?? []).map((chip) => coverage.containers.get(containerWatchKey(box.server, chip.name))).filter((watch) => watch !== undefined);
-  const monitorRows = new Map<string, WatchDetailRow>();
-  for (const watch of watches) for (const row of healthRows(view, { ...watch, health: { ...watch.health, relation: watch.health.relation === "active_slot" ? "direct" : watch.health.relation } })) {
-    if (row.label !== "감시 목록" && row.label !== "걸린 감시" && row.label !== "이 자리") monitorRows.set(row.label, row);
+  // 묶음의 컨테이너들에 걸린 감시를 합친다 — 같은 감시는 한 줄(묶음의 어느 컨테이너에든 직접이면 직접)
+  const links = new Map<string, LinkedMonitor>();
+  for (const watch of watches) for (const link of watch.health.monitors) {
+    const known = links.get(link.name);
+    if (known === undefined || (known.relation === "indirect" && link.relation === "direct")) links.set(link.name, link);
   }
   const service = watches.find((watch) => watch.log.service !== null)?.log.service ?? null;
   return {
@@ -527,7 +528,7 @@ export function groupWatchDetails(input: { view: TrafficMapView; box: ServerBox;
       {
         title: "헬스 감시",
         rows: !view.watch.monitors.ok ? [{ label: "감시 목록", value: notReceivedText(view.watch.monitors), tone: "unknown" }]
-          : monitorRows.size === 0 ? [{ label: "걸린 감시", value: "없음", tone: "neutral" }] : [...monitorRows.values()],
+          : links.size === 0 ? [{ label: "걸린 감시", value: "없음", tone: "neutral" }] : [...links.values()].map(monitorRow),
       },
     ],
     links: [

@@ -81,12 +81,19 @@ function boxFragment(svg: string, server: string): string {
   return svg.slice(start, ends.length === 0 ? svg.length : svg.lastIndexOf("<", Math.min(...ends)));
 }
 
-/** 속성 marker 를 가진 요소의 여는 태그부터 그 첫 </g> 까지(칩 · 묶음의 머리). */
+/** 속성 marker 를 가진 요소의 여는 태그부터 그 짝인 </g> 까지(칩 · 묶음) — 칩 오른쪽의 감시의 표시(data-watch-facet · data-watch-gap 의 칸)는 뺀다
+ * (칩 · 묶음이 단추가 되어 안에 g 가 들게 됐다 — 이 파일의 검사는 칩의 이름과 갈래의 글을 본다). */
 function groupFragment(svg: string, marker: string): string {
   const at = svg.indexOf(marker);
   expect(at, `${marker} 가 없다`).toBeGreaterThan(-1);
   const start = svg.lastIndexOf("<", at);
-  return svg.slice(start, svg.indexOf("</g>", at));
+  let depth = 0;
+  let end = start;
+  for (const match of svg.slice(start).matchAll(/<g[\s>]|<\/g>/g)) {
+    depth += match[0] === "</g>" ? -1 : 1;
+    if (depth === 0) { end = start + match.index; break; }
+  }
+  return svg.slice(start, end).replace(/<g data-watch-(?:facet|gap)[^>]*>[\s\S]*?<\/g>/g, "");
 }
 
 function rowsOf(html: string, label: string): string[][] {

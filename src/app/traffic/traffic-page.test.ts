@@ -189,9 +189,12 @@ describe("선의 표 — 그림 말고 표로도 같은 값", () => {
     expect(row.slice(0, 2)).toEqual(["batch-job (목록 밖)", "backend"]);
   });
 
-  it("그림은 꾸밈 — svg 는 aria-hidden · 마디마다 이름 · 선마다 하나(data-edge) · 모름 · 덜 들어온 선은 점선(색에만 기대지 않는다)", async () => {
+  it("그림의 선 · 글은 꾸밈(aria-hidden) · 칩은 읽히는 단추 · 마디마다 이름 · 선마다 하나(data-edge) · 모름 · 덜 들어온 선은 점선(색에만 기대지 않는다)", async () => {
     const svg = svgOf(await renderPage());
-    expect(svg).toMatch(/^<svg[^>]*aria-hidden="true"/);
+    // 칩 · 묶음을 누를 수 있게 되어 그림 전체를 숨기지 않는다 — 선 · 선 위의 글 · 상자 밖 마디를 묶은 g 가 aria-hidden, 묶음의 머리(와 칩)는 role=button
+    expect(svg).not.toMatch(/^<svg[^>]*aria-hidden="true"/);
+    expect(svg).toMatch(/<g aria-hidden="true"><g data-outside-node=/);
+    expect(svg).toMatch(/<g [^>]*role="button"[^>]*data-watch-key="group:/);
     for (const name of ["front", "backend", "llm-wrapper", "observe", "edge", "alert"]) expect(svg).toContain(`>${name}</text>`);
     const lines = [...svg.matchAll(/<[a-z]+[^>]*data-edge="([^"]+)"[^>]*>/g)];
     // 헬스 확인의 선(alert→observe)은 기본으로 그리지 않는다 — "헬스 확인 보기"를 켜야 보인다(마디의 이름은 그대로 있다)
