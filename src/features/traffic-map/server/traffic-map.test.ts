@@ -365,6 +365,7 @@ describe("화면용 진입 — loadTrafficMapScreen", () => {
 
   it("설정이 비면 첫 그림은 not_configured — 부르지 않는다", async () => {
     vi.stubEnv("OBSERVE_SECRET", "");
+    vi.stubEnv("ALERT_SECRET", "");   // 같은 바퀴의 헬스 감시 조회(알림 서버)도 설정이 비면 부르지 않는다
     defaultTrafficMapHub().clear();
     const screen = await loadTrafficMapScreen({});
     expect(screen.initial.map).toMatchObject({ ok: false, reason: "not_configured" });

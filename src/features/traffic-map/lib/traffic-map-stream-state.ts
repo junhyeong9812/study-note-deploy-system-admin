@@ -14,11 +14,13 @@ import type { TrafficMapEvent } from "@/features/traffic-map/lib/traffic-map-hub
 import { TRAFFIC_MAP_RANGES, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
 import {
   TRAFFIC_CLASS_NAMES, TRAFFIC_MISSING_PATTERN, TRAFFIC_NAME_PATTERN, TRAFFIC_SERVER_NAME_PATTERN, isByServerConsistent, type EdgeCompleteness,
-  type TrafficContainerServerView, type TrafficContainerSnapshot, type TrafficContainerView, type TrafficMapEdgeView, type TrafficMapServerView, type TrafficMapView,
+  type TrafficContainerServerView, type TrafficContainerSnapshot, type TrafficContainerView, type TrafficFiringRuleView, type TrafficMapEdgeView, type TrafficMapServerView,
+  type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
+import { parseTrafficWatchSnapshot } from "@/features/traffic-map/lib/traffic-watch-sources";
 import { RESOURCE_COMPOSE_PROJECT_PATTERN, RESOURCE_CONTAINER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
 import { parseIsoUtc } from "@/shared/lib/query-input";
-import { MASKED_ADDRESS } from "@/shared/lib/upstream-reason";
+import { MASKED_ADDRESS, maskUpstreamReason } from "@/shared/lib/upstream-reason";
 import { UPSTREAM_FAILURE_MESSAGES, upstreamFailure, type UpstreamFailure, type UpstreamFailureReason, type UpstreamResult } from "@/shared/lib/upstream-result";
 
 /** EventSource 가 닫힌(CLOSED — 서버가 200 이 아닌 답을 줬을 때 등) 뒤 새로 여는 간격. */
@@ -121,24 +123,38 @@ function parseServer(value: unknown): TrafficMapServerView | null {
   };
 }
 
+const isMeasure = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+const isText = (value: unknown): value is string => typeof value === "string";
+
 function parseContainer(value: unknown): TrafficContainerView | null {
   if (!isRecord(value) || !isMasked(value.name, RESOURCE_CONTAINER_NAME_PATTERN)) return null;
-  const { project, state } = value;
-  if (!isNullable(project, (candidate): candidate is string => typeof candidate === "string" && RESOURCE_COMPOSE_PROJECT_PATTERN.test(candidate)) || !isNullable(state, (candidate): candidate is string => typeof candidate === "string")) return null;
-  return { name: value.name, project, state };
+  const { project, state, cpuPct, memUsed, restarts } = value;
+  if (!isNullable(project, (candidate): candidate is string => typeof candidate === "string" && RESOURCE_COMPOSE_PROJECT_PATTERN.test(candidate)) || !isNullable(state, isText)) return null;
+  if (!isNullable(cpuPct, isMeasure) || !isNullable(memUsed, isMeasure) || !isNullable(restarts, isCount)) return null;
+  return { name: value.name, project, state, cpuPct, memUsed, restarts };
 }
 
 function parseContainerServer(value: unknown): TrafficContainerServerView | null {
   if (!isRecord(value) || !isMasked(value.server, TRAFFIC_SERVER_NAME_PATTERN)) return null;
-  const { stale, ageMilliseconds } = value;
-  if (!isNullable(stale, (candidate): candidate is boolean => typeof candidate === "boolean")) return null;
+  const { measuredAt, stale, ageMilliseconds } = value;
+  if (!isNullable(measuredAt, isIso) || !isNullable(stale, (candidate): candidate is boolean => typeof candidate === "boolean")) return null;
   if (!isNullable(ageMilliseconds, (candidate): candidate is number => typeof candidate === "number" && Number.isInteger(candidate))) return null;
   const containers = value.containers === null ? null : parseList(value.containers, parseContainer);
   if (containers === null && value.containers !== null) return null;
-  return { server: value.server, stale, ageMilliseconds, containers };
+  return { server: value.server, measuredAt, stale, ageMilliseconds, containers };
 }
 
-/** 자원 지표의 몫 — 받았으면 받은 시각과 서버들, 받지 못했으면 아는 까닭 하나. */
+/** 지금 넘어 있는 규칙 한 줄 — 글자는 서버 쪽이 가렸다(다시 가려도 같다). */
+function parseFiringRule(value: unknown): TrafficFiringRuleView | null {
+  if (!isRecord(value) || !isMasked(value.server, TRAFFIC_SERVER_NAME_PATTERN) || !isText(value.rule) || !isText(value.severity) || !isIso(value.since)) return null;
+  if (!isNullable(value.target, isText)) return null;
+  return {
+    server: value.server, rule: maskUpstreamReason(value.rule), target: value.target === null ? null : maskUpstreamReason(value.target),
+    severity: maskUpstreamReason(value.severity), since: value.since,
+  };
+}
+
+/** 자원 지표의 몫 — 받았으면 받은 시각과 서버들 · 넘어 있는 규칙(null = 모름), 받지 못했으면 아는 까닭 하나. */
 function parseContainerSnapshot(value: unknown): TrafficContainerSnapshot | null {
   if (!isRecord(value)) return null;
   if (value.ok === false) {
@@ -146,7 +162,8 @@ function parseContainerSnapshot(value: unknown): TrafficContainerSnapshot | null
   }
   if (value.ok !== true || !isIso(value.readAt)) return null;
   const servers = parseList(value.servers, parseContainerServer);
-  return servers === null ? null : { ok: true, readAt: value.readAt, servers };
+  const firing = value.firing === null ? null : parseList(value.firing, parseFiringRule);
+  return servers === null || (firing === null && value.firing !== null) ? null : { ok: true, readAt: value.readAt, servers, firing };
 }
 
 /** 한 줄이라도 틀리면 null. */
@@ -172,8 +189,9 @@ function parseView(value: unknown): TrafficMapView | null {
   const gapServers = parseList(value.gapServers, (row) => (isRecord(row) && isMasked(row.server, TRAFFIC_SERVER_NAME_PATTERN) && isCount(row.sequenceGaps)
     ? { server: row.server, sequenceGaps: row.sequenceGaps } : null));
   const containers = parseContainerSnapshot(value.containers);
-  if (servers === null || edges === null || nodes === null || delayedServers === null || gapServers === null || containers === null) return null;
-  return { from: value.from, to: value.to, servers, edges, edgeTotal, edgesTruncated, nodes, delayedServers, gapServers, hasFilling, containers };
+  const watch = parseTrafficWatchSnapshot(value.watch);
+  if (servers === null || edges === null || nodes === null || delayedServers === null || gapServers === null || containers === null || watch === null) return null;
+  return { from: value.from, to: value.to, servers, edges, edgeTotal, edgesTruncated, nodes, delayedServers, gapServers, hasFilling, containers, watch };
 }
 
 /** 실패 — 받은 글은 버리고 이유 · 상태로 고정 표의 글자를 다시 만든다. */

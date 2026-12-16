@@ -162,8 +162,9 @@ describe("쪽 · 내비게이션 · 기간", () => {
 
   it("관측 서버는 한 번 — 첫 그림은 허브의 snapshot", async () => {
     await renderPage();
-    // 지도 한 번 + 그림의 컨테이너(자원 지표) 한 번
-    expect(networkFetch.mock.calls.map(([input]) => new URL(String(input)).pathname).sort()).toEqual(["/metrics/latest", "/traffic/map"]);
+    // 지도 한 번 + 그림의 컨테이너(자원 지표) 한 번 + 감시의 출처 셋(규칙 · 헬스 감시 · 로그의 시 단위 통계) 한 번씩
+    expect(networkFetch.mock.calls.map(([input]) => new URL(String(input)).pathname).sort())
+      .toEqual(["/logs/stats", "/metrics/latest", "/monitors", "/traffic/map", "/watch/rules"]);
   });
 });
 
