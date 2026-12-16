@@ -261,6 +261,46 @@ describe("감시 규칙을 받지 못했으면 조용한 서비스를 문제로 
   });
 });
 
+describe("전체 무소식 감시가 발화 중이면 조용한 서비스를 가리지 않는다", () => {
+  // admin · ci-master · ci-agent-N 은 최근 2시간의 통계에 없다(front 만 01:00Z) · backend · front 는 서비스마다의 감시가 최근 수신을 준다
+  const quietHours = () => envelope({
+    counts: [{ hour: "2026-11-25T01:00:00Z", service: "front", level: "info", count: 4 }], from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z",
+  });
+  const allLine = (firing: boolean | null) => ({ threshold_ms: 900_000, firing, since: firing === true ? "2026-11-25T03:50:00.000Z" : null, last_received_at: "2026-11-25T03:35:00.000Z" });
+
+  it("전체 무소식 감시가 발화 중이면 조용한 서비스를 가리지 않는다 - 판정 중 · all 발화 → 대상이 아닌 조용한 서비스는 안 들어옴(문제) · 글에 전체 감시 · 자세히 보기에 그 줄", async () => {
+    const result = built(await productionWatchView({ rules: () => envelope(observeWatchRulesData({ all: allLine(true) })), logs: quietHours }));
+    for (const key of ["ci-agent-9/admin-app-blue", "ci-agent-9/ci-cd-master", "ci-agent-164/llm-wrapper-blue", "ci-agent-158/ci-cd-agent"]) {
+      const facet = watchOf(result.coverage, key).facets[1];
+      expect(facet.glyph, key).toBe("✕");
+      expect(facet.tone, key).toBe("problem");
+      expect(facet.text, key).toBe("로그를 보내는 대상인데 안 들어옴 · 전체 무소식 감시 발화 중");
+    }
+    // 최근에 들어온 서비스는 그대로 들어옴 · 로그를 보내지 않는 컨테이너는 그대로
+    expect(watchOf(result.coverage, "ci-agent-158/backend-app-blue").facets[1]).toMatchObject({ glyph: "✓", tone: "ok" });
+    expect(watchOf(result.coverage, "ci-agent-158/backend-es").log.state).toBe("not_sending");
+    const rows = details(result, "ci-agent-9", "admin-app-blue").sections.find((section) => section.title === "로그")!.rows;
+    expect(rows.find((row) => row.label === "마지막 수신")!.tone).toBe("problem");
+    expect(rows.find((row) => row.label === "전체 무소식 감시")).toMatchObject({ value: "발화 중 · 2026-11-25 12:50:00부터", tone: "problem" });
+  });
+
+  it("전체 무소식 감시가 발화 중이면 조용한 서비스를 가리지 않는다 - 대조: 보류된 판정의 발화 · 발화 아님 · 판정한 적 없음이면 조용함 그대로", async () => {
+    const cases = [
+      { name: "보류", rules: observeWatchRulesData({ judging: false, all: allLine(true) }) },
+      { name: "오래된 판정", rules: observeWatchRulesData({ lastJudgedAt: "2026-11-25T04:00:00.000Z", all: allLine(true) }) },
+      { name: "발화 아님", rules: observeWatchRulesData({ all: allLine(false) }) },
+      { name: "판정한 적 없음", rules: observeWatchRulesData({ all: allLine(null) }) },
+      { name: "전체 감시 없음", rules: observeWatchRulesData({ all: null }) },
+    ];
+    for (const { name, rules } of cases) {
+      const result = built(await productionWatchView({ rules: () => envelope(rules), logs: quietHours }));
+      expect(watchOf(result.coverage, "ci-agent-9/admin-app-blue").facets[1], name).toMatchObject({ glyph: "조", tone: "neutral" });
+      const rows = details(result, "ci-agent-9", "admin-app-blue").sections.find((section) => section.title === "로그")!.rows;
+      expect(rows.some((row) => row.label === "전체 무소식 감시"), name).toBe(false);
+    }
+  });
+});
+
 describe("헬스 감시를 직접 간접 없음으로 가른다", () => {
   it("헬스 감시를 직접 간접 없음으로 가른다 - 직접은 앱 · 간접은 구성 요소와 거쳐 가는 nginx · 없음은 alert 쪽", async () => {
     const { coverage } = built(await productionWatchView());

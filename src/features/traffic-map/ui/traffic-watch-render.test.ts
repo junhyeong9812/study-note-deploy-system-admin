@@ -280,6 +280,21 @@ describe("무소식 감시가 꺼져 있으면 판정 보류를 알리지 않는
   });
 });
 
+describe("전체 무소식 감시가 발화 중이면 조용한 서비스를 가리지 않는다", () => {
+  it("전체 무소식 감시가 발화 중이면 조용한 서비스를 가리지 않는다 - 렌더: 그림 밖에 발화의 글 · 조용한 admin 의 로그 칸은 문제(대조: 발화 아님이면 글이 없고 조용함)", async () => {
+    const stats = () => envelope({ counts: [{ hour: "2026-11-25T03:00:00Z", service: "backend", level: "info", count: 1 }], from: "2026-11-24T04:10:05Z", to: "2026-11-25T04:10:05Z" });
+    const all = { threshold_ms: 900_000, firing: true, since: "2026-11-25T03:50:00.000Z", last_received_at: "2026-11-25T03:35:00.000Z" };
+    const firing = await render(await productionWatchView({ logs: stats, rules: () => envelope(observeWatchRulesData({ all })) }));
+    expect(firing).toContain("전체 로그 무소식 감시가 발화 중입니다 — 2026-11-25 12:50:00.000부터");
+    expect(marksOf(svgOf(firing), "admin-app-blue", "ci-agent-9").facets.log).toEqual(["✕", "problem"]);
+    const held = await render(await productionWatchView({ logs: stats, rules: () => envelope(observeWatchRulesData({ judging: false, all })) }));
+    expect(held).not.toContain("전체 로그 무소식 감시가 발화 중입니다");
+    const quiet = await render(await productionWatchView({ logs: stats }));
+    expect(quiet).not.toContain("전체 로그 무소식 감시가 발화 중입니다");
+    expect(marksOf(svgOf(quiet), "admin-app-blue", "ci-agent-9").facets.log).toEqual(["조", "neutral"]);
+  });
+});
+
 describe("받지 못한 값은 받지 못함으로 보인다", () => {
   it("받지 못한 값은 받지 못함으로 보인다 - /monitors 실패 → 헬스 칸이 받지 못함 · /logs/stats 실패 → 로그 칸이 받지 못함 · 그 까닭의 글", async () => {
     const failed = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
