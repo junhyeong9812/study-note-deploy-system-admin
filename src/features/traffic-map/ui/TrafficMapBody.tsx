@@ -132,7 +132,7 @@ function TrafficServerFigure({ layout }: { layout: TrafficFigureLayout }) {
         {layout.outsideNodes.map(({ node, x, y, width, height }) => (
           <g key={node.key} data-outside-node={node.key} data-outside-kind={node.kind}>
             <rect className={node.kind === "entry" ? styles.outsideNode : styles.outsideNodeUnknown} x={x} y={y} width={width} height={height} rx={14} />
-            <text className={styles.outsideName} x={x + 12} y={y + 18}>{node.name}</text>
+            <text className={styles.outsideNodeName} x={x + 12} y={y + 18}>{node.name}</text>
             {OUTSIDE_NODE_NOTES[node.kind] !== null && <text className={styles.outsideNote} x={x + 12} y={y + 32}>{OUTSIDE_NODE_NOTES[node.kind]}</text>}
           </g>
         ))}

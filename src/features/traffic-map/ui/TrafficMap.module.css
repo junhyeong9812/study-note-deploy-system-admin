@@ -39,7 +39,7 @@
 .chipTextUnreadable { fill: var(--warning-fg); font-weight: 600; }
 .outsideNode { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; }
 .outsideNodeUnknown { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; stroke-dasharray: 4 3; }
-.outsideName { fill: var(--fg); font-size: 12px; font-weight: 700; }
+.outsideNodeName { fill: var(--fg); font-size: 12px; font-weight: 700; }
 .outsideNote { fill: var(--muted); font-size: 10.5px; }
 .edge { fill: none; stroke-linecap: round; stroke-linejoin: round; }
 .edgeNormal { stroke: var(--accent); }

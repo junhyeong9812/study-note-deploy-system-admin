@@ -357,6 +357,27 @@ describe("선", () => {
   });
 });
 
+describe("표와 그림의 클래스", () => {
+  it("표의 '(목록 밖)' 과 그림의 상자 밖 마디 이름은 서로 다른 클래스를 쓴다 — 표의 글이 그림의 꾸밈을 받지 않는다", async () => {
+    const html = await render(viewOf([edgeWithShares({ caller: "batch-job", service: "backend" }, [{ server: "ci-agent-158" }])], productionContainerSnapshot()));
+    const tableSpan = /<span class="([^"]*)"> \(목록 밖\)<\/span>/.exec(html);
+    expect(tableSpan, "표의 (목록 밖)").not.toBeNull();
+    const node = groupFragment(svgOf(html), 'data-outside-node="batch-job?unknown_server"');
+    const nodeName = /<text class="([^"]*)"[^>]*>batch-job<\/text>/.exec(node);
+    expect(nodeName, "그림의 마디 이름").not.toBeNull();
+    expect(tableSpan![1].split(/\s+/).filter((name) => nodeName![1].split(/\s+/).includes(name))).toEqual([]);
+  });
+
+  it("통신 지도의 CSS 모듈에 같은 선택자가 두 번 정의되지 않는다(파일의 모든 선택자)", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const css = await readFile(new URL("./TrafficMap.module.css", import.meta.url), "utf8");
+    const selectors = [...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{[^{}]*\}/g)]
+      .flatMap((match) => match[1].split(",").map((selector) => selector.trim().replace(/\s+/g, " ")));
+    expect(selectors.length).toBeGreaterThan(40);
+    expect(selectors.filter((selector, index) => selectors.indexOf(selector) !== index)).toEqual([]);
+  });
+});
+
 describe("반증 — 그림의 글자", () => {
   it("그림의 글자 전체에 IPv4 꼴이 없다 — 서버 · 컨테이너 이름 · 읽지 못한 범위 · 선의 서버별 몫에 주소가 들어와도(대조: 넣은 값에는 있다)", async () => {
     const latest: LatestResources = {
