@@ -14,8 +14,9 @@ import {
 } from "@/features/traffic-map/lib/traffic-watch-coverage";
 import {
   PRODUCTION_MONITOR_NAMES, WATCH_NOW_ISO, alertMonitorsData, envelope, observeLogStatsData, observeResourceRules, observeWatchRulesData, productionLogSilentServices,
-  productionWatchContainers, productionWatchView, watchViewOf, readWatchSnapshot,
+  productionWatchContainers, productionWatchMapServers, productionWatchView, watchViewOf, readWatchSnapshot,
 } from "@/features/traffic-map/lib/traffic-watch-test-fakes";
+import type { FakeMapServer } from "@/features/traffic-map/lib/traffic-map-test-fakes";
 import { jsonBody } from "@/shared/lib/upstream-test-fakes";
 
 interface Built {
@@ -156,6 +157,36 @@ describe("칩에 감시의 갈래를 표시한다", () => {
     expect(facet("ci-agent-9/admin-app-blue", 1).tone).toBe("problem");
     expect(facet("ci-agent-164/llm-nginx", 2).tone).toBe("problem");
     expect(facet("ci-agent-164/llm-wrapper-blue", 0).tone).not.toBe("ok");
+  });
+});
+
+describe("통신 수집이 밀린 서버의 칩은 읽음으로 보이지 않는다", () => {
+  const servers = (overrides: Partial<FakeMapServer>) => productionWatchMapServers().map((server) => (server.server === "ci-agent-9" ? { ...server, ...overrides } : server));
+  const viewWith = async (overrides: Partial<FakeMapServer>) => built(watchViewOf(productionWatchContainers(), await readWatchSnapshot(), servers(overrides)));
+
+  it("통신 수집이 밀린 서버의 칩은 읽음으로 보이지 않는다 - 수신 지연 · 읽은 적 없음이면 그 서버의 읽는 대상 칩은 모름 · 자세히 보기도 같은 뜻", async () => {
+    for (const overrides of [{ receiveDelayed: true, readProgressMilliseconds: null }, { receiveDelayed: true }, { readProgressMilliseconds: null }]) {
+      const result = await viewWith(overrides);
+      for (const name of ["front-nginx", "admin-nginx", "alert-nginx", "ci-cd-master", "ci-cd-agent"]) {
+        const watch = watchOf(result.coverage, `ci-agent-9/${name}`);
+        expect(watch.traffic.state, `${name} ${JSON.stringify(overrides)}`).not.toBe("read");
+        expect(watch.facets[2].tone, name).toBe("unknown");
+        expect(watch.facets[2].text, name).toContain("밀림");
+        expect(rowValue(details(result, "ci-agent-9", name), "통신", "접속 기록"), name).not.toMatch(/^읽음/);
+      }
+      // 다른 서버의 칩은 그대로 읽음 · 읽는 대상이 아닌 칩은 그대로 대상 아님
+      expect(watchOf(result.coverage, "ci-agent-158/backend-nginx").traffic.state).toBe("read");
+      expect(watchOf(result.coverage, "ci-agent-9/front-app-blue").traffic.state).toBe("not_target");
+    }
+    // 대조: 밀리지 않았으면 읽음
+    expect(watchOf((await viewWith({})).coverage, "ci-agent-9/front-nginx").traffic.state).toBe("read");
+  });
+
+  it("통신 수집이 밀린 서버의 칩은 읽음으로 보이지 않는다 - 못 읽음으로 온 컨테이너는 밀렸어도 못 읽음", async () => {
+    const result = built(watchViewOf(productionWatchContainers(), await readWatchSnapshot(),
+      productionWatchMapServers().map((server) => (server.server === "ci-agent-164" ? { ...server, receiveDelayed: true } : server))));
+    expect(watchOf(result.coverage, "ci-agent-164/llm-nginx").traffic.state).toBe("unreadable");
+    expect(watchOf(result.coverage, "ci-agent-164/llm-nginx").facets[2].tone).toBe("problem");
   });
 });
 

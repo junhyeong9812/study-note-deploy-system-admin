@@ -2,7 +2,7 @@
  * 그림 모델(traffic-server-boxes)의 칩 + 화면 모델(traffic-map-view — 자원 지표 · 통신 · 감시의 출처 셋) → 칩마다
  * - 자원 지표: 들어옴 / 오래됨 / 낡음을 모름 · 재시작 규칙이 이 컨테이너에 넘어 있는가.
  * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴 / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
- * - 통신: 접속 기록을 읽음 / 읽지 못함 / 읽는 대상이 아님 / 이 서버의 수집 상태를 받지 못함.
+ * - 통신: 접속 기록을 읽음 / 읽지 못함 / 읽는 대상이 아님 / 이 서버의 수집이 밀림(읽는지 모름) / 이 서버의 수집 상태를 받지 못함.
  * - 헬스 감시: 직접 / 간접 / 없음 / (쉬는 자리) 활성 자리만 감시 + 지금 상태(감시 이름의 고정 표 — HEALTH_MONITOR_CONTAINERS).
  * 어느 갈래에서도 감시되지 않는 컨테이너(자원 지표뿐)를 가르고, 표에 없거나 지도의 컨테이너와 잇지 못한 감시는 따로 낸다.
  * 고정 표 셋(헬스 감시 · 로그를 보내는 앱 · 통신을 읽는 컨테이너)은 저장소의 설정에서 옮긴 것이다 — 근거는 표마다의 주석.
@@ -110,7 +110,8 @@ export interface WatchFacet {
 
 export type ResourceState = "in" | "stale" | "freshness_unknown";
 export type LogState = "recent" | "absent" | "not_sending" | "active_slot" | "unknown";
-export type TrafficState = "read" | "unreadable" | "not_target" | "unknown";
+/** behind 그 서버의 통신 수집이 밀렸거나 읽은 적이 없다(화면 모델의 behind) — 지금 읽고 있는지 모른다 */
+export type TrafficState = "read" | "unreadable" | "not_target" | "behind" | "unknown";
 export type HealthRelation = "direct" | "indirect" | "none" | "active_slot";
 /** up 모두 정상 · down 하나라도 장애 · unknown 확인 전(알림 서버의 UNKNOWN) · not_received 감시 목록을 받지 못함 · null 걸린 감시 없음 */
 export type HealthStatus = "up" | "down" | "unknown" | "not_received" | null;
@@ -198,6 +199,7 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
     read: { glyph: "✓", tone: "ok", text: "통신 접속 기록을 읽음" },
     unreadable: { glyph: "✕", tone: "problem", text: "통신 접속 기록을 읽지 못함" },
     not_target: { glyph: "–", tone: "neutral", text: "통신을 읽는 대상이 아님" },
+    behind: { glyph: "…", tone: "unknown", text: "통신 수집이 밀림 — 읽는지 모름" },
     unknown: { glyph: "?", tone: "unknown", text: "통신 수집 상태 받지 못함" },
   };
   const { relation, status } = watch.health;
@@ -247,8 +249,9 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
           logState = hourLine !== null && isFresh(new Date(Date.parse(hourLine.lastHourAt) + 3_600_000).toISOString(), reference, LOG_RECENT_MILLISECONDS) ? "recent" : "absent";
         } else logState = "unknown";
         // 통신
+        const collector = view.servers.find((candidate) => candidate.server === server);
         const trafficState: TrafficState = !TRAFFIC_READ_CONTAINERS.includes(name) ? "not_target" : chip.unreadable ? "unreadable"
-          : view.servers.some((candidate) => candidate.server === server) ? "read" : "unknown";
+          : collector === undefined ? "unknown" : collector.behind ? "behind" : "read";
         // 헬스 감시
         const links: LinkedMonitor[] = [];
         for (const [monitorName, entry] of Object.entries(HEALTH_MONITOR_CONTAINERS)) {
@@ -412,6 +415,7 @@ const TRAFFIC_DETAIL_TEXTS: Readonly<Record<TrafficState, string>> = {
   read: "읽음 — 배포 에이전트가 이 컨테이너의 접속 기록을 읽는다",
   unreadable: "읽지 못함 — 통신 수집이 이 컨테이너의 로그를 읽지 못했다(수집 상태의 \"읽지 못한 구간\" — unreadable)",
   not_target: "읽는 대상이 아님 — 통신은 nginx 와 배포의 마스터 · 에이전트의 접속 기록만 읽는다",
+  behind: "모름 — 이 서버의 통신 수집이 밀렸거나 아직 읽은 적이 없다(수신 지연 · 읽기 진도 없음) — 지금 읽고 있는지 모른다",
   unknown: "받지 못함 — 이 서버의 통신 수집 상태가 지도에 없다",
 };
 
