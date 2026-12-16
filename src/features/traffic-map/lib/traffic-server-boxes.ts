@@ -12,8 +12,9 @@
 import type { TrafficClassName, TrafficQuantile } from "@/features/traffic-map/lib/traffic-map-client";
 import {
   KNOWN_TRAFFIC_NAMES, completenessOf, formatEdgeCount, formatErrorRate, formatQuantile, type EdgeCompleteness, type TrafficContainerView,
-  type TrafficMapView,
+  type TrafficFiringRuleView, type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
+import { SERVER_RULE_NAMES } from "@/features/traffic-map/lib/traffic-watch-sources";
 import type { UpstreamFailureReason } from "@/shared/lib/upstream-result";
 
 /** 서버의 차례(왼쪽 → 오른쪽) — 운영의 서버 셋. 이 밖의 서버는 그 뒤 글자순. */
@@ -87,6 +88,8 @@ export interface ServerBox {
   groups: ServiceGroup[];
   /** 통신 수집이 읽지 못한 컨테이너 가운데 칩으로 찾지 못한 것(목록이 없을 때) — 상자에 글로 */
   unreadableContainers: string[];
+  /** 지금 넘어 있는 서버 단위의 자원 규칙(디스크 · 메모리 · CPU · 끊김) — "unknown" 자원 지표는 받았으나 발화의 칸이 없음 · null 이 서버의 자원 지표를 받지 못함 */
+  ruleFiring: TrafficFiringRuleView[] | "unknown" | null;
 }
 
 /** entry 바깥 · 엣지 · ambiguous_server 여러 서버에 있어 가르지 못함 · unknown_server 어느 서버에도 없음. */
@@ -214,6 +217,7 @@ interface BoxDraft {
   containersKnown: boolean;
   groups: Map<string | null, ServiceGroup>;
   unreadableContainers: string[];
+  ruleFiring: TrafficFiringRuleView[] | "unknown" | null;
 }
 
 export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
@@ -223,7 +227,7 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
   const boxOf = (server: string): BoxDraft => {
     let draft = drafts.get(server);
     if (draft === undefined) {
-      draft = { server, stale: false, staleMinutes: null, freshnessUnknown: false, containersKnown: false, groups: new Map(), unreadableContainers: [] };
+      draft = { server, stale: false, staleMinutes: null, freshnessUnknown: false, containersKnown: false, groups: new Map(), unreadableContainers: [], ruleFiring: null };
       drafts.set(server, draft);
     }
     return draft;
@@ -247,6 +251,8 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
       box.freshnessUnknown = entry.stale === null;
       box.staleMinutes = entry.stale === true && entry.ageMilliseconds !== null ? Math.max(0, Math.floor(entry.ageMilliseconds / 60_000)) : null;
       box.containersKnown = entry.containers !== null;
+      box.ruleFiring = containers.firing === null ? "unknown"
+        : containers.firing.filter((rule) => rule.server === entry.server && SERVER_RULE_NAMES.includes(rule.rule));
       const fresh = entry.stale === false;
       for (const container of entry.containers ?? []) {
         const group = groupOf(entry.server, serviceOfContainer(container, serviceNames));
@@ -330,6 +336,7 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
     server: draft.server, label: serverLabelOf(draft.server), stale: draft.stale, staleMinutes: draft.staleMinutes, freshnessUnknown: draft.freshnessUnknown,
     containersKnown: draft.containersKnown,
     unreadableContainers: draft.unreadableContainers,
+    ruleFiring: draft.ruleFiring,
     groups: [...draft.groups.values()]
       .sort((left, right) => (left.service === null ? 1 : 0) - (right.service === null ? 1 : 0) || byOrder(SERVICE_GROUP_ORDER)(left.service ?? "", right.service ?? ""))
       .map((group) => ({ ...group, containers: group.containers === null ? null : [...group.containers].sort((left, right) => (left.name < right.name ? -1 : left.name > right.name ? 1 : 0)) })),
