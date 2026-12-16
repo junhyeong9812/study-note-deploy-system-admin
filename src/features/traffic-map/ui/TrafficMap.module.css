@@ -17,6 +17,7 @@
 /* 그림 — 꾸밈(aria-hidden). 같은 값은 표에 있다. 서버 상자 ⊃ 서비스 묶음 ⊃ 컨테이너 칩 · 상자 밖 마디 · 묶음 사이의 선.
    점선 = 덜 채워졌거나 아직 모름(색에만 기대지 않는다 — 칩의 갈래도 글로 함께). 넓으면 가로로 스크롤한다(그림은 제 크기 그대로). */
 .figureScroller { overflow-x: auto; max-width: 100%; }
+.figureScroller:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .figure { display: block; max-width: none; font-family: inherit; }
 .figureControls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--text-sm); }
 .healthToggle { display: inline-flex; align-items: center; gap: var(--space-1); cursor: pointer; }

@@ -91,7 +91,7 @@ function staleText(box: ServerBox): string | null {
  * 덜 채워진 선은 긴 점선 · 선 위의 글은 표와 같은 꼴). 같은 값은 아래 표에 있다. 테스트 · 도구가 잡도록 data 속성을 둔다. */
 function TrafficServerFigure({ layout }: { layout: TrafficFigureLayout }) {
   return (
-    <div className={styles.figureScroller}>
+    <div className={styles.figureScroller} tabIndex={0} role="region" aria-label="통신 그림">
       <svg className={styles.figure} data-traffic-figure="" width={layout.width} height={layout.height} viewBox={`0 0 ${layout.width} ${layout.height}`}
         aria-hidden="true" focusable="false">
         <defs>

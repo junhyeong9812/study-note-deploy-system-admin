@@ -402,6 +402,23 @@ describe("상태 낱말 · 값의 낡음을 모름 · 컨테이너 없음", () =
   });
 });
 
+describe("가로 스크롤", () => {
+  it("그림의 스크롤 상자는 표의 스크롤 상자와 같은 꼴로 키보드가 닿는다 — tabIndex 0 · role region · 이름", async () => {
+    const html = await render(productionView());
+    const scrollerTag = (inner: RegExp) => {
+      const at = html.search(inner);
+      expect(at).toBeGreaterThan(-1);
+      const start = html.lastIndexOf("<div", at);
+      return attributesOf(/<div[^>]*>/.exec(html.slice(start))![0]);
+    };
+    const figure = scrollerTag(/<svg[^>]*data-traffic-figure/);
+    const table = scrollerTag(/<table[^>]*aria-label="통신 선"/);
+    expect(figure.class).toMatch(/_figureScroller_/);
+    expect([figure.tabindex, figure.role]).toEqual([table.tabindex, table.role]);
+    expect([figure.tabindex, figure.role, figure["aria-label"]]).toEqual(["0", "region", "통신 그림"]);
+  });
+});
+
 describe("표와 그림의 클래스", () => {
   it("표의 '(목록 밖)' 과 그림의 상자 밖 마디 이름은 서로 다른 클래스를 쓴다 — 표의 글이 그림의 꾸밈을 받지 않는다", async () => {
     const html = await render(viewOf([edgeWithShares({ caller: "batch-job", service: "backend" }, [{ server: "ci-agent-158" }])], productionContainerSnapshot()));
