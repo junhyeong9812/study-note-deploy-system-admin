@@ -13,7 +13,7 @@ import type { TrafficDependencyStreamAction } from "@/features/traffic-map/lib/t
 import type { TrafficMapEvent } from "@/features/traffic-map/lib/traffic-map-hub";
 import { TRAFFIC_MAP_RANGES, type TrafficMapRange } from "@/features/traffic-map/lib/traffic-map-query";
 import {
-  TRAFFIC_CLASS_NAMES, TRAFFIC_MISSING_PATTERN, TRAFFIC_NAME_PATTERN, TRAFFIC_SERVER_NAME_PATTERN, type EdgeCompleteness,
+  TRAFFIC_CLASS_NAMES, TRAFFIC_MISSING_PATTERN, TRAFFIC_NAME_PATTERN, TRAFFIC_SERVER_NAME_PATTERN, isByServerConsistent, type EdgeCompleteness,
   type TrafficContainerServerView, type TrafficContainerSnapshot, type TrafficContainerView, type TrafficMapEdgeView, type TrafficMapServerView, type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
 import { RESOURCE_COMPOSE_PROJECT_PATTERN, RESOURCE_CONTAINER_NAME_PATTERN } from "@/features/resources/lib/resources-query";
@@ -106,7 +106,7 @@ function parseEdge(value: unknown): TrafficMapEdgeView | null {
   };
   if (value.byServer === undefined) return edge;   // 옛 관측 서버 — 서버별 몫이 없다
   const byServer = parseList(value.byServer, parseServerShare);
-  return byServer === null ? null : { ...edge, byServer };
+  return byServer === null || !isByServerConsistent(edge, byServer) ? null : { ...edge, byServer };   // 계약의 꼴 — 관측 서버 클라이언트와 같은 규칙
 }
 
 function parseServer(value: unknown): TrafficMapServerView | null {

@@ -5,7 +5,9 @@
  * 모름과 0 을 가른다: 채워진 칸이 0 이고 채우는 중인 칸만 있으면 "아직 모름", 채우는 중인 칸이 있으면 "덜 들어왔을 수 있음". */
 import { formatDuration } from "@/features/deploys/lib/deploy-format";
 import type { LatestResources } from "@/features/resources/lib/resource-metrics-client";
-import type { TrafficClassName, TrafficMapEdge, TrafficMapServer, TrafficMapSnapshot, TrafficQuantile } from "@/features/traffic-map/lib/traffic-map-client";
+import type {
+  TrafficClassName, TrafficEdgeServerShare, TrafficMapEdge, TrafficMapServer, TrafficMapSnapshot, TrafficQuantile,
+} from "@/features/traffic-map/lib/traffic-map-client";
 import { maskUpstreamReason } from "@/shared/lib/upstream-reason";
 import type { UpstreamFailureReason, UpstreamResult } from "@/shared/lib/upstream-result";
 
@@ -90,6 +92,17 @@ export interface TrafficMapView {
   hasFilling: boolean;
   /** 서버마다의 컨테이너(자원 지표) — 받지 못했으면 까닭 */
   containers: TrafficContainerSnapshot;
+}
+
+/** 선의 서버별 몫이 계약(통신 규약 4.5 의 12-13 덧붙임)의 꼴인가 — 한 줄 이상 · 서버마다 한 줄 · 서버마다의 count · filling_count 를 더하면 선의 값.
+ * 서버의 차례는 보지 않는다(그림이 다시 줄을 세운다). 관측 서버 클라이언트와 브라우저의 사건 해석이 같은 규칙으로 쓴다 — 어긋나면 지도 전체를 못 읽은 것. */
+export function isByServerConsistent(
+  edge: Pick<TrafficMapEdge, "count" | "fillingCount">, byServer: readonly Pick<TrafficEdgeServerShare, "server" | "count" | "fillingCount">[],
+): boolean {
+  if (byServer.length === 0 || new Set(byServer.map((share) => share.server)).size !== byServer.length) return false;
+  const countTotal = byServer.reduce((sum, share) => sum + share.count, 0);
+  const fillingTotal = byServer.reduce((sum, share) => sum + share.fillingCount, 0);
+  return countTotal === edge.count && fillingTotal === edge.fillingCount;
 }
 
 /** 채움 — 선 전체에도 서버 한 곳의 몫에도 같은 규칙. */
