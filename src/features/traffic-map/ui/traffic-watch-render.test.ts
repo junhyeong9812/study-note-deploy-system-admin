@@ -295,6 +295,13 @@ describe("전체 무소식 감시가 발화 중이면 조용한 서비스를 가
   });
 });
 
+describe("범례의 … 는 오래됨과 밀림을 함께 말한다", () => {
+  it("범례의 … 는 오래됨과 밀림을 함께 말한다 - 자원 지표의 오래됨 · 통신 수집의 밀림이 같은 글자", async () => {
+    const html = await render(await productionWatchView());
+    expect(html).toContain("… 오래됨 · 밀림 · ? 받지 못함");
+  });
+});
+
 describe("받지 못한 값은 받지 못함으로 보인다", () => {
   it("받지 못한 값은 받지 못함으로 보인다 - /monitors 실패 → 헬스 칸이 받지 못함 · /logs/stats 실패 → 로그 칸이 받지 못함 · 그 까닭의 글", async () => {
     const failed = () => jsonBody({ success: false, error: { code: "unavailable" } }, 503);
