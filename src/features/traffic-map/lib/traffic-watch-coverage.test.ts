@@ -612,6 +612,27 @@ describe("규칙 조회가 없어도 자세히 보기는 뜬다", () => {
   });
 });
 
+describe("규칙 목록에 없는 규칙의 발화도 자세히 보기에 남는다", () => {
+  it("규칙 목록에 없는 규칙의 발화도 자세히 보기에 남는다 - cpu · restarts 가 /watch/rules 에 없어도 줄은 고정된 차례로 · 수치만 받지 못함 · 발화는 firing 에서", async () => {
+    const rules = observeResourceRules().filter((rule) => rule.rule !== "cpu" && rule.rule !== "restarts");
+    const view = await productionWatchView({ rules: () => envelope(observeWatchRulesData({ rules })) }, productionWatchContainers({ firing: FIRING }));
+    const detail = details(built(view), "ci-agent-9", "front-app-blue");
+    const serverSection = detail.sections.find((section) => section.title.startsWith("자원 규칙(") && section.title !== "자원 규칙(이 컨테이너)")!;
+    expect(serverSection.rows.map((row) => row.label)).toEqual(["디스크(경고)", "디스크(위험)", "메모리", "CPU", "지표 끊김"]);
+    const cpu = serverSection.rows.find((row) => row.label === "CPU")!;
+    expect(cpu.value).toMatch(/^수치 받지 못함/);
+    expect(cpu.value).toContain("발화 중(warning)");
+    expect(cpu.tone).toBe("problem");
+    // 목록에 있는 규칙은 그대로 수치
+    expect(serverSection.rows.find((row) => row.label === "메모리")!.value).toMatch(/77%/);
+    // 컨테이너의 재시작도 줄이 있다
+    const restart = details(built(view), "ci-agent-158", "backend-app-blue").sections.find((section) => section.title === "자원 규칙(이 컨테이너)")!.rows;
+    expect(restart.map((row) => row.label)).toEqual(["재시작"]);
+    expect(restart[0].value).toMatch(/^수치 받지 못함/);
+    expect(restart[0].value).toContain("발화 중(warning)");
+  });
+});
+
 describe("서버 상자에 서버 규칙의 발화를 보인다", () => {
   it("서버 상자에 서버 규칙의 발화를 보인다 - 서버 규칙은 그 서버의 상자에만 · 심각도와 함께 · 재시작은 상자가 아니라 칩에", async () => {
     const firing = [

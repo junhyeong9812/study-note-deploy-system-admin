@@ -355,15 +355,14 @@ function ruleNumbersText(rule: ResourceRuleView): string {
   }
 }
 
-/** 규칙 줄들 — 수치(/watch/rules)와 발화(/metrics/latest 의 firing). 규칙을 받지 못하면 이름과 발화만(수치는 받지 못함). */
+/** 규칙 줄들 — 고정된 이름의 차례로 · 수치(/watch/rules)와 발화(/metrics/latest 의 firing). 규칙을 받지 못했거나 그 목록에 없는 규칙은 이름과 발화만(수치는 받지 못함). */
 function ruleRows(view: TrafficMapView, names: readonly string[], server: string, target: string | null): WatchDetailRow[] {
   const { rules } = view.watch;
   const firing = view.containers.ok ? view.containers.firing : null;
   const known = rules.ok ? rules.value.resourceRules : null;
-  const ruleNames = known === null ? names : known.map((rule) => rule.rule).filter((rule) => names.includes(rule));
-  return ruleNames.map((name) => {
+  return names.map((name) => {
     const rule = known?.find((candidate) => candidate.rule === name) ?? null;
-    const numbers = rule === null ? `수치 ${notReceivedText(rules)}` : ruleNumbersText(rule);
+    const numbers = rule !== null ? ruleNumbersText(rule) : known === null ? `수치 ${notReceivedText(rules)}` : `수치 ${NOT_RECEIVED}(규칙 목록에 없음)`;
     const fired = firing === null ? null : firing.find((entry) => entry.rule === name && entry.server === server && (target === null || entry.target === target)) ?? null;
     const firingText = firing === null ? `발화 여부 ${NOT_RECEIVED}` : fired === null ? "발화 아님" : `발화 중(${fired.severity}) · ${timeText(fired.since)}부터`;
     return { label: RESOURCE_RULE_LABELS[name] ?? name, value: `${numbers} — ${firingText}`, tone: firing === null ? "unknown" : fired === null ? "ok" : "problem" };
