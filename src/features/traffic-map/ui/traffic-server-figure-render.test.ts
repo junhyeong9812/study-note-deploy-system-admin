@@ -357,7 +357,7 @@ describe("선", () => {
   });
 });
 
-describe("상태 낱말", () => {
+describe("상태 낱말 · 값의 낡음을 모름", () => {
   it("목록 밖의 상태 낱말은 '상태 모름' 칩이고 원문은 그림 어디에도 없다(글 · title · data 속성) — 목록 안의 낱말은 '멈춤(낱말)'", async () => {
     const unknownWords = ["Up 3 hours", "weird-state-zz", "10.20.30.40 failing", "q".repeat(200)];
     const svg = svgOf(await render(viewOf([], containersOk([containerServer("ci-agent-158", [
@@ -378,6 +378,22 @@ describe("상태 낱말", () => {
     expect(chips["backend-created"]).toEqual(["stopped", "created"]);
   });
 
+  it("stale 값이 없는 서버 — 상자에 '값의 낡음을 모름' · 칩은 실행 중의 색이 아니다(대조: 같은 컨테이너의 stale false 서버는 실행 중 · 글 없음)", async () => {
+    const containers = () => [{ name: "backend-app-blue", project: project("backend"), state: "running" }];
+    const svg = svgOf(await render(viewOf([], containersOk([
+      containerServer("ci-agent-158", containers(), { stale: null, ageMilliseconds: null }),
+      containerServer("ci-agent-9", containers(), { stale: false }),
+    ]))));
+    const unknownBox = boxFragment(svg, "ci-agent-158");
+    expect(attributesOf(/<g[^>]*>/.exec(unknownBox)![0])["data-server-stale"]).toBe("unknown");
+    expect(textOf(unknownBox)).toContain("값의 낡음을 모름");
+    expect(unknownBox).not.toMatch(/_chipRunning_/);
+    expect(elementsWith(unknownBox, "data-container").map((chip) => chip["data-container-kind"])).toEqual(["unknown"]);
+    const freshBox = boxFragment(svg, "ci-agent-9");
+    expect(attributesOf(/<g[^>]*>/.exec(freshBox)![0])["data-server-stale"]).toBe("false");
+    expect(textOf(freshBox)).not.toContain("낡음");
+    expect(freshBox).toMatch(/_chipRunning_/);
+  });
 
 });
 

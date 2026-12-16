@@ -234,6 +234,23 @@ describe("상태 낱말 — 도커의 닫힌 목록만 그 낱말로", () => {
   });
 });
 
+describe("값의 낡음을 모르는 서버", () => {
+  it("stale 이 없으면(null) 상자에 그 사실을 싣고 칩은 상태 모름 — 실행 중의 색을 쓰지 않는다(대조: stale false 는 실행 중 · true 는 오래된 값)", () => {
+    const containers = [{ name: "backend-app-blue", project: project("backend"), state: "running" }, { name: "backend-nginx", project: project("backend"), state: "exited" }];
+    const map = buildTrafficServerMap(viewOf([], containersOk([
+      containerServer("ci-agent-158", containers, { stale: null, ageMilliseconds: null }),
+      containerServer("ci-agent-9", containers.map((container) => ({ ...container })), { stale: false }),
+      containerServer("ci-agent-164", containers.map((container) => ({ ...container })), { stale: true, ageMilliseconds: 5 * 60_000 }),
+    ])));
+    const box = (server: string) => map.boxes.find((candidate) => candidate.server === server)!;
+    expect([box("ci-agent-158").stale, box("ci-agent-158").freshnessUnknown]).toEqual([false, true]);
+    expect(Object.values(chipKinds(map, "ci-agent-158"))).toEqual(["unknown", "unknown"]);
+    expect([box("ci-agent-9").stale, box("ci-agent-9").freshnessUnknown]).toEqual([false, false]);
+    expect(chipKinds(map, "ci-agent-9")).toEqual({ "backend-app-blue": "running", "backend-nginx": "stopped" });
+    expect([box("ci-agent-164").stale, box("ci-agent-164").freshnessUnknown, box("ci-agent-164").staleMinutes]).toEqual([true, false, 5]);
+  });
+});
+
 describe("없는 정보", () => {
   it("컨테이너 정보가 없어도 서비스는 보인다 — 통신은 아는데 자원 지표에 없는 서버 · 서비스는 상자와 묶음이 있고 칩은 없다(null)", () => {
     const view = viewOf([

@@ -80,6 +80,8 @@ export interface ServerBox {
   stale: boolean;
   /** 마지막 수신부터 몇 분(내림) — 모르면 null */
   staleMinutes: number | null;
+  /** 자원 지표가 이 서버의 값의 낡음(stale)을 주지 않았다 — 상자에 그 사실을 적고 칩은 상태 모름 */
+  freshnessUnknown: boolean;
   /** 이 서버의 컨테이너 목록을 받았다 */
   containersKnown: boolean;
   groups: ServiceGroup[];
@@ -208,6 +210,7 @@ interface BoxDraft {
   server: string;
   stale: boolean;
   staleMinutes: number | null;
+  freshnessUnknown: boolean;
   containersKnown: boolean;
   groups: Map<string | null, ServiceGroup>;
   unreadableContainers: string[];
@@ -220,7 +223,7 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
   const boxOf = (server: string): BoxDraft => {
     let draft = drafts.get(server);
     if (draft === undefined) {
-      draft = { server, stale: false, staleMinutes: null, containersKnown: false, groups: new Map(), unreadableContainers: [] };
+      draft = { server, stale: false, staleMinutes: null, freshnessUnknown: false, containersKnown: false, groups: new Map(), unreadableContainers: [] };
       drafts.set(server, draft);
     }
     return draft;
@@ -241,6 +244,7 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
     for (const entry of containers.servers) {
       const box = boxOf(entry.server);
       box.stale = entry.stale === true;
+      box.freshnessUnknown = entry.stale === null;
       box.staleMinutes = entry.stale === true && entry.ageMilliseconds !== null ? Math.max(0, Math.floor(entry.ageMilliseconds / 60_000)) : null;
       box.containersKnown = entry.containers !== null;
       const fresh = entry.stale === false;
@@ -323,7 +327,8 @@ export function buildTrafficServerMap(view: TrafficMapView): TrafficServerMap {
   }
 
   const boxes: ServerBox[] = [...drafts.values()].sort((left, right) => byOrder(TRAFFIC_SERVER_ORDER)(left.server, right.server)).map((draft) => ({
-    server: draft.server, label: serverLabelOf(draft.server), stale: draft.stale, staleMinutes: draft.staleMinutes, containersKnown: draft.containersKnown,
+    server: draft.server, label: serverLabelOf(draft.server), stale: draft.stale, staleMinutes: draft.staleMinutes, freshnessUnknown: draft.freshnessUnknown,
+    containersKnown: draft.containersKnown,
     unreadableContainers: draft.unreadableContainers,
     groups: [...draft.groups.values()]
       .sort((left, right) => (left.service === null ? 1 : 0) - (right.service === null ? 1 : 0) || byOrder(SERVICE_GROUP_ORDER)(left.service ?? "", right.service ?? ""))

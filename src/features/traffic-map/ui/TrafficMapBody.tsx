@@ -80,8 +80,10 @@ function arrowId(line: ServerMapLine): string {
   return `traffic-arrow-${line.trafficClass === "health" ? "health" : line.tone}`;
 }
 
-function staleText(box: ServerBox): string {
-  return box.staleMinutes === null ? "오래된 값" : `${box.staleMinutes}분 전 값`;
+/** 상자 머리의 낡음 — 오래된 값이면 "N분 전 값" · 자원 지표가 낡음을 주지 않았으면 "값의 낡음을 모름"(칩이 회색인 까닭) · 그 밖은 없음. */
+function staleText(box: ServerBox): string | null {
+  if (box.stale) return box.staleMinutes === null ? "오래된 값" : `${box.staleMinutes}분 전 값`;
+  return box.freshnessUnknown ? "값의 낡음을 모름" : null;
 }
 
 /** 그림(꾸밈 — aria-hidden): 서버 상자 ⊃ 서비스 묶음 ⊃ 컨테이너 칩 · 상자 밖 마디(바깥 · 엣지 · 서버를 정하지 못한 이름) · 묶음 사이의 선(굵기 = 요청 수 · 색 = 오류율 ·
@@ -99,10 +101,10 @@ function TrafficServerFigure({ layout }: { layout: TrafficFigureLayout }) {
           ))}
         </defs>
         {layout.boxes.map(({ box, x, y, width, height, groups }) => (
-          <g key={box.server} data-server-box={box.server} data-server-stale={box.stale ? "true" : "false"} className={box.stale ? styles.serverBoxStale : undefined}>
+          <g key={box.server} data-server-box={box.server} data-server-stale={box.stale ? "true" : box.freshnessUnknown ? "unknown" : "false"} className={box.stale ? styles.serverBoxStale : undefined}>
             <rect className={styles.serverBox} x={x} y={y} width={width} height={height} rx={10} />
             <text className={styles.serverName} x={x + 12} y={y + 19}>{box.label}</text>
-            {box.stale && <text className={styles.serverStale} x={x + width - 12} y={y + 19} textAnchor="end">{staleText(box)}</text>}
+            {staleText(box) !== null && <text className={styles.serverStale} x={x + width - 12} y={y + 19} textAnchor="end">{staleText(box)}</text>}
             {box.unreadableContainers.length > 0 && (
               <text className={styles.unreadableText} x={x + 12} y={y + 38}>{`통신 못 읽음: ${box.unreadableContainers.join(", ")}`}</text>
             )}
