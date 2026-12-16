@@ -55,7 +55,8 @@ export interface TrafficStreamOptions {
 }
 
 /** 허브의 조회 한 번(들어온 요청 없이 시작되는 호출 — 바퀴마다 새 추적 ID 의 범위: 호출과 실패 로그 줄이 그 값, 구독자의 값을 물려받지 않는다) — 설정을 그때 읽는다(비었거나 주소가 http(s) 가 아니면 not_configured · 부르지 않는다). 실패는 앱 로그 1줄.
- * 컨테이너(자원 지표)는 따로의 범위에서 나란히 부른다 — 지도의 결과를 기다리게 하거나 바꾸지 않는다(지도가 실패하면 지도의 실패 그대로). */
+ * 컨테이너(자원 지표)는 따로의 범위에서 나란히 부르고 둘을 다 기다린다 — 자원 지표가 늦으면 지도의 사건도 그만큼(자원 지표의 기한 5초까지) 늦는다.
+ * 지도의 결과를 바꾸거나 실패시키지는 않는다(지도가 실패하면 지도의 실패 그대로 · 자원 지표의 실패는 "받지 못함"으로 지도에 실린다). */
 async function loadTrafficMap(range: TrafficMapRange): Promise<UpstreamResult<TrafficMapView>> {
   const [snapshot, containers] = await Promise.all([
     runWithRequestId(newRequestId(), async () => {
