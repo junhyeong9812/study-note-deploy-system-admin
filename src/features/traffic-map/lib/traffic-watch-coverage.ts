@@ -2,7 +2,7 @@
  * 그림 모델(traffic-server-boxes)의 칩 + 화면 모델(traffic-map-view — 자원 지표 · 통신 · 감시의 출처 셋) → 칩마다
  * - 자원 지표: 들어옴 / 오래됨 / 낡음을 모름 · 재시작 규칙이 이 컨테이너에 넘어 있는가.
  * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴(전체 무소식 감시가 발화 중이면 대상이 아닌 서비스도) / 무소식 감시 대상이 아닌 서비스가 조용함 / 조용한데 대상인지 모름(규칙을 받지 못함) /
- *   드물게 보내는 앱이 조용함(경고 이상만 · 실패할 때만 보낸다 — 조용한 것이 정상) / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
+ *   드물게 보내는 앱이 조용함(경고 이상만 · 실패할 때만 보낸다 — 규칙을 받았고 대상이 아니고 전체 무소식 감시가 발화 중이 아닐 때 조용한 것이 정상) / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
  * - 통신: 접속 기록을 읽음 / 읽지 못함 / 읽는 대상이 아님 / 이 서버의 수집이 밀림(읽는지 모름) / 이 서버의 수집 상태를 받지 못함.
  * - 헬스 감시: 직접 / 구성 요소로 직접 / 간접 / 없음 / (쉬는 자리) 활성 자리만 감시 + 지금 상태(감시 이름의 고정 표 — HEALTH_MONITOR_CONTAINERS) ·
  *   엣지 감시자가 봄(알림 서버의 감시 목록에 없는 감시 — 상태를 받지 않는 정적 표시 · EDGE_WATCHED_CONTAINERS).
@@ -91,7 +91,7 @@ export const EDGE_WATCHED_CONTAINERS: readonly WatchContainerTarget[] = [{ slots
 /** 로그를 보내는 앱 → 로그의 서비스 이름(앱의 `SERVER_NAME` — 로그 줄 `requestId:server-name:message` 의 가운데 · 각 저장소의 docker-compose.yml ·
  * ci-cd `.env.example`). 배포 에이전트는 서버마다 `SERVER_NAME` 이 그 서버의 이름이다(`ci-agent-158`) — service null 은 "그 서버의 이름".
  * sendsOnly = 드물게 보내는 앱이 보내는 줄(observe 는 경고 이상만 · backend 의 redis-aof-rewrite 는 실패하거나 주기 설정이 틀린 때만 — backend docker-compose.yml) —
- * 최근에 들어온 줄이 없어도 조용한 것이 정상이라 "안 들어옴"(문제)으로 보이지 않는다.
+ * 최근에 들어온 줄이 없어도 조용한 것이 정상이라 "안 들어옴"(문제)으로 보이지 않는다 — 규칙을 받지 못했거나 전체 무소식 감시가 발화 중이면 평소 보내는 앱과 같은 갈래(LogState 의 rare_quiet).
  * 이 밖(nginx · DB · 검색 엔진 · 임베딩 · ollama …)은 관측 서버로 로그를 보내지 않는다. */
 export const LOG_SENDING_CONTAINERS: readonly { target: WatchContainerTarget; service: string | null; sendsOnly?: string }[] = [
   { target: { slots: "front-app" }, service: "front" },
@@ -158,7 +158,7 @@ export type ResourceState = "in" | "stale" | "freshness_unknown";
  * quiet_target_unknown 최근에 로그가 없는데 감시 규칙을 받지 못해 무소식 감시의 대상인지 모른다(정상으로도 문제로도 단정하지 않는다) ·
  * absent_all_silent 최근에 로그가 없고 "전체" 무소식 감시가 지금 발화 중이다(서비스마다의 대상이 아니어도 조용함으로 가리지 않는다) ·
  * rare_quiet 드물게 보내는 앱(경고 이상만 · 실패할 때만 — LOG_SENDING_CONTAINERS 의 sendsOnly)이 최근에 보내지 않았다 — 조용한 것이 정상이다
- * (무소식 감시의 대상이 아니면 규칙을 받지 못했거나 "전체" 무소식 감시가 발화 중이어도 문제로 그리지 않는다) */
+ * (규칙을 받았고 · 그 서비스가 무소식 감시의 대상이 아니고 · "전체" 무소식 감시가 발화 중이 아닐 때만 — 규칙을 받지 못했으면 quiet_target_unknown · 전체 발화 중이면 absent_all_silent) */
 export type LogState = "recent" | "absent" | "absent_all_silent" | "quiet" | "quiet_target_unknown" | "rare_quiet" | "not_sending" | "active_slot" | "unknown";
 /** behind 그 서버의 통신 수집이 밀렸거나 읽은 적이 없다(화면 모델의 behind) — 지금 읽고 있는지 모른다 */
 export type TrafficState = "read" | "unreadable" | "not_target" | "behind" | "unknown";
@@ -335,9 +335,10 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
         else if (silentLine !== null) logState = isFresh(silentLine.lastReceivedAt, reference, LOG_RECENT_MILLISECONDS) ? "recent" : "absent";
         else if (logHours.ok) {
           // 시간대는 시작 시각으로 잰다(지금의 시간대는 끝이 원래 미래다) — 끝이 창 안 = 시작이 창 + 1시간 안
+          // 드물게 보냄은 규칙을 받았고 · 무소식 감시의 대상이 아니고 · 전체 무소식 감시가 발화 중이 아닐 때만(통로가 막혔거나 그것을 모르면 조용함이 정상인지 알 수 없다)
           logState = hourLine !== null && isFresh(hourLine.lastHourAt, reference, LOG_RECENT_MILLISECONDS + 3_600_000) ? "recent"
-            : rules.ok && !notSilentTarget ? "absent" : sendsOnly !== null ? "rare_quiet"
-              : !rules.ok ? "quiet_target_unknown" : logAllSilentFiring !== null ? "absent_all_silent" : "quiet";
+            : !rules.ok ? "quiet_target_unknown" : !notSilentTarget ? "absent" : logAllSilentFiring !== null ? "absent_all_silent"
+              : sendsOnly !== null ? "rare_quiet" : "quiet";
         } else logState = "unknown";
         // 통신
         const collector = view.servers.find((candidate) => candidate.server === server);
@@ -489,7 +490,9 @@ function logRows(view: TrafficMapView, watch: ContainerWatch, coverage: TrafficW
   const { log } = watch;
   if (log.service === null) return [{ label: "보냄", value: "로그를 보내지 않는 컨테이너(관측 서버로 보내는 앱이 아니다)", tone: "neutral" }];
   const rows: WatchDetailRow[] = [{ label: "서비스 이름", value: log.service }];
-  if (log.sendsOnly !== null) rows.push({ label: "보내는 줄", value: `${log.sendsOnly} — 드물게 보낸다(최근에 들어온 줄이 없어도 조용한 것이 정상)`, tone: "neutral" });
+  if (log.sendsOnly !== null) {
+    rows.push({ label: "보내는 줄", value: `${log.sendsOnly} — 드물게 보낸다${log.state === "rare_quiet" ? "(최근에 들어온 줄이 없어도 조용한 것이 정상)" : ""}`, tone: "neutral" });
+  }
   if (log.state === "active_slot") rows.push({ label: "이 자리", value: "쉬는 자리 — 로그는 활성 자리가 보낸다", tone: "neutral" });
   const exact = log.silentLine?.lastReceivedAt;
   rows.push({
@@ -536,7 +539,12 @@ function healthRows(view: TrafficMapView, watch: ContainerWatch): WatchDetailRow
   if (!monitors.ok) rows.push({ label: "감시 목록", value: notReceivedText(monitors), tone: "unknown" });
   if (health.relation === "active_slot") rows.push({ label: "이 자리", value: "쉬는 자리 — 감시는 활성 자리만 본다(nginx 가 보내는 자리)", tone: "neutral" });
   if (health.monitors.length === 0 && !health.edgeWatched) {
-    rows.push({ label: "걸린 감시", value: monitors.ok ? "없음 — 이 컨테이너를 보는 헬스 감시가 없다" : "표에 없음", tone: "neutral" });
+    // 판으로 더하는 감시는 목록에 이름이 있을 때만 잇는다 — 목록을 받지 못했으면 그 감시가 있는지 모른다
+    const unconfirmed = !monitors.ok && Object.values(HEALTH_MONITOR_CONTAINERS).some((entry) => entry.linkOnlyWhenListed === true
+      && [...entry.direct, ...(entry.components ?? []), ...entry.indirect].some((target) => targetMatches(target, watch.name, watch.server, () => null)));
+    rows.push(monitors.ok ? { label: "걸린 감시", value: "없음 — 이 컨테이너를 보는 헬스 감시가 없다", tone: "neutral" }
+      : unconfirmed ? { label: "걸린 감시", value: "모름 — 판으로 더하는 감시가 이 컨테이너를 볼 수 있는데 감시 목록을 받지 못해 있는지 알 수 없다", tone: "unknown" }
+        : { label: "걸린 감시", value: "표에 없음", tone: "neutral" });
     return rows;
   }
   return [

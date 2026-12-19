@@ -124,6 +124,17 @@ describe("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때�
     }
   });
 
+  it("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때만 보인다 - 목록을 받지 못했을 때 자세히 보기의 걸린 감시는 모름(표에 없음이 아니다 · 대조: 표에 감시가 없는 컨테이너는 표에 없음)", async () => {
+    const result = await builtWith({ monitors: monitorsFailed });
+    const nginxRows = details(result, "ci-agent-9", "alert-nginx").sections.find((section) => section.title === "헬스 감시")!.rows;
+    const linked = nginxRows.find((row) => row.label === "걸린 감시")!;
+    expect(linked.value).toMatch(/^모름 — /);
+    expect(linked.value).not.toContain("표에 없음");
+    expect(linked.tone).toBe("unknown");
+    const aofRows = details(result, "ci-agent-158", "backend-redis-aof-rewrite").sections.find((section) => section.title === "헬스 감시")!.rows;
+    expect(aofRows.find((row) => row.label === "걸린 감시")).toMatchObject({ value: "표에 없음", tone: "neutral" });
+  });
+
   it("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때만 보인다 - 다른 감시는 목록에서 빠지면 그대로 받지 못함(대조: 목록에 있는데 지도에 alert-nginx 가 없으면 잇지 못한 감시)", async () => {
     const result = await builtWith({ monitors: monitorsWith({ without: ["admin"], extra: [alertProxyRow("UP")] }) });
     expect(watchOf(result.coverage, "ci-agent-9/admin-app-blue").health).toMatchObject({ relation: "direct", status: "not_listed" });
@@ -256,9 +267,13 @@ describe("새로 로그를 보내는 다섯이 로그 보냄으로 보인다", (
     expect(watchOf(coverage, "ci-agent-158/claude-runner").log.state).toBe("absent");
   });
 
-  it("새로 로그를 보내는 다섯이 로그 보냄으로 보인다 - 규칙을 받지 못하면 드물게 보내는 둘은 드 · 평소 보내는 셋은 대상인지 모름(문제로 단정하지 않는다)", async () => {
+  it("새로 로그를 보내는 다섯이 로그 보냄으로 보인다 - 규칙을 받지 못하면 다섯 모두 대상인지 모름(전체 무소식 감시가 발화 중인지 몰라 조용함을 정상이라 하지 않는다 · 문제로 단정하지도 않는다)", async () => {
     const { coverage } = await builtWith({ rules: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) });
-    for (const key of NEW_SENDERS.rare) expect(logFacet(coverage, key), key).toMatchObject({ glyph: "드", tone: "neutral" });
+    for (const key of NEW_SENDERS.rare) {
+      expect(watchOf(coverage, key).log.state, key).toBe("quiet_target_unknown");
+      expect(logFacet(coverage, key), key).toMatchObject({ glyph: "?", tone: "unknown" });
+      expect(logFacet(coverage, key).text, key).not.toContain("정상");
+    }
     for (const key of NEW_SENDERS.regular) {
       expect(watchOf(coverage, key).log.state, key).toBe("quiet_target_unknown");
       expect(logFacet(coverage, key), key).toMatchObject({ glyph: "?", tone: "unknown" });
@@ -272,6 +287,29 @@ describe("새로 로그를 보내는 다섯이 로그 보냄으로 보인다", (
       expect(watchOf(coverage, key).log.state, key).toBe("absent_all_silent");
       expect(logFacet(coverage, key), key).toMatchObject({ glyph: "✕", tone: "problem" });
     }
+  });
+
+  it("전체 무소식 감시가 발화 중이면 드물게 보내는 앱의 조용함도 정상으로 보이지 않는다", async () => {
+    const all = { threshold_ms: 900_000, firing: true, since: "2026-11-25T03:50:00.000Z", last_received_at: "2026-11-25T03:35:00.000Z" };
+    const view = await productionWatchView({ rules: () => envelope(observeWatchRulesData({ all })) });
+    const coverage = buildTrafficWatchCoverage(buildTrafficServerMap(view), view, WATCH_NOW_ISO);
+    expect(coverage.logAllSilentFiring).not.toBeNull();
+    for (const key of ["ci-agent-158/observe-app-green", "ci-agent-158/backend-redis-aof-rewrite"]) {
+      const facet = coverage.containers.get(key)!.facets[1];
+      expect(facet.text, key).not.toContain("정상");
+      expect(facet.tone, key).not.toBe("neutral");
+    }
+    // 평소 보내는 앱과 같은 갈래 · 자세히 보기에 전체 감시의 줄 · "보내는 줄"에 조용한 것이 정상이라 적지 않는다
+    for (const key of NEW_SENDERS.rare) {
+      expect(watchOf(coverage, key).log.state, key).toBe("absent_all_silent");
+      expect(logFacet(coverage, key), key).toMatchObject({ glyph: "✕", tone: "problem" });
+    }
+    const aof = details(built(view), "ci-agent-158", "backend-redis-aof-rewrite").sections.find((section) => section.title === "로그")!.rows;
+    expect(aof.find((row) => row.label === "전체 무소식 감시")).toMatchObject({ tone: "problem" });
+    expect(aof.find((row) => row.label === "보내는 줄")!.value).not.toContain("정상");
+    // 대조: 발화 아님이면 드
+    const quiet = (await builtWith({ rules: () => envelope(observeWatchRulesData({ all: { ...all, firing: false, since: null } })) })).coverage;
+    for (const key of NEW_SENDERS.rare) expect(logFacet(quiet, key), key).toMatchObject({ glyph: "드", tone: "neutral" });
   });
 
   it("새로 로그를 보내는 다섯이 로그 보냄으로 보인다 - 로그의 시 단위 통계를 받지 못하면 받지 못함", async () => {
