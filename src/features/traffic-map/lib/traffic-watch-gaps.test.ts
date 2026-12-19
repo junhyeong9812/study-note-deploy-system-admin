@@ -102,19 +102,22 @@ describe("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때�
     }
   });
 
-  it("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때만 보인다 - 목록에 없을 때 · 빈 목록 · 목록을 받지 못했을 때는 헬스 감시 없음(감시가 있는 것처럼 보이지 않는다)", async () => {
-    const cases: { name: string; upstream: WatchUpstream }[] = [
-      { name: "목록에 없음(운영의 13)", upstream: {} },
-      { name: "빈 목록", upstream: { monitors: () => envelope({ monitors: [], last_round_at: "2026-11-25T04:09:58Z", undelivered: 0 }) } },
-      { name: "받지 못함(503)", upstream: { monitors: monitorsFailed } },
+  it("alert-nginx 의 헬스 감시는 목록에 alert-proxy 가 있을 때만 보인다 - 목록에 없을 때 · 빈 목록은 헬스 감시 없음 · 목록을 받지 못했을 때는 있는지 모름(감시가 있는 것처럼도 없는 것처럼도 보이지 않는다)", async () => {
+    const cases: { name: string; upstream: WatchUpstream; received: boolean }[] = [
+      { name: "목록에 없음(운영의 13)", upstream: {}, received: true },
+      { name: "빈 목록", upstream: { monitors: () => envelope({ monitors: [], last_round_at: "2026-11-25T04:09:58Z", undelivered: 0 }) }, received: true },
+      { name: "받지 못함(503)", upstream: { monitors: monitorsFailed }, received: false },
     ];
-    for (const { name, upstream } of cases) {
+    for (const { name, upstream, received } of cases) {
       const result = await builtWith(upstream);
       const watch = watchOf(result.coverage, "ci-agent-9/alert-nginx");
       expect(watch.health.relation, name).toBe("none");
-      expect(watch.health.status, name).toBeNull();
+      expect(watch.health.status, name).toBe(received ? null : "not_received");
       expect(watch.health.monitors, name).toEqual([]);
-      expect(watch.facets[3], name).toEqual({ facet: "health", glyph: "–", tone: "neutral", text: "헬스 감시 없음" });
+      expect(watch.facets[3], name).toEqual(received ? { facet: "health", glyph: "–", tone: "neutral", text: "헬스 감시 없음" }
+        : { facet: "health", glyph: "?", tone: "unknown", text: "헬스 감시 있는지 모름 · 감시 목록 받지 못함" });
+      // 읽히는 이름도 같은 글
+      expect(containerWatchLabel("실행 중(running)", watch), name).toContain(watch.facets[3].text);
       const healthRows = sectionRows(details(result, "ci-agent-9", "alert-nginx"), "헬스 감시");
       expect(healthRows.join(" | "), name).not.toContain("alert-proxy");
       expect(healthRows.join(" | "), name).not.toMatch(/정상|직접/);
@@ -236,7 +239,11 @@ describe("새로 로그를 보내는 다섯이 로그 보냄으로 보인다", (
     const result = await builtWith();
     for (const key of NEW_SENDERS.rare) {
       expect(watchOf(result.coverage, key).log.state, key).toBe("rare_quiet");
-      expect(logFacet(result.coverage, key), key).toEqual({ facet: "log", glyph: "드", tone: "neutral", text: "로그 드물게 보냄 · 최근 2시간에 없음(조용한 것이 정상)" });
+      expect(logFacet(result.coverage, key), key).toEqual({
+        facet: "log", glyph: "드", tone: "neutral", text: "로그 드물게 보냄 · 최근 2시간에 없음(실패 · 경고 때만 보낸다 — 보내는 길이 끊긴 것과 가르지 못함)",
+      });
+      // 조용함을 정상이라 단정하지 않는다(보낼 일이 없었는지 길이 끊겼는지 가르지 못한다)
+      expect(logFacet(result.coverage, key).text, key).not.toContain("정상");
     }
     for (const key of NEW_SENDERS.regular) {
       expect(watchOf(result.coverage, key).log.state, key).toBe("quiet");
@@ -312,6 +319,31 @@ describe("새로 로그를 보내는 다섯이 로그 보냄으로 보인다", (
     for (const key of NEW_SENDERS.rare) expect(logFacet(quiet, key), key).toMatchObject({ glyph: "드", tone: "neutral" });
   });
 
+  it("전체 무소식 감시의 상태를 모르면 드물게 보내는 앱도 평소 보내는 앱과 같다 - 판정한 적 없음 · 판정 보류면 조(드 아님) · 설정되지 않았으면 드", async () => {
+    const allLine = (firing: boolean | null) => ({ threshold_ms: 900_000, firing, since: null, last_received_at: "2026-11-25T03:35:00.000Z" });
+    const unknownCases = [
+      { name: "판정한 적 없음", rules: observeWatchRulesData({ all: allLine(null) }) },
+      { name: "판정 보류(마지막 판정은 발화 아님)", rules: observeWatchRulesData({ judging: false, all: allLine(false) }) },
+      { name: "판정이 오래됨", rules: observeWatchRulesData({ lastJudgedAt: "2026-11-25T04:00:00.000Z", all: allLine(false) }) },
+    ];
+    for (const { name, rules } of unknownCases) {
+      const { coverage } = await builtWith({ rules: () => envelope(rules) });
+      const regular = watchOf(coverage, "ci-agent-158/claude-runner").log.state;
+      for (const key of NEW_SENDERS.rare) {
+        expect(watchOf(coverage, key).log.state, `${name} ${key}`).toBe(regular);
+        expect(logFacet(coverage, key).glyph, `${name} ${key}`).not.toBe("드");
+      }
+    }
+    // 설정되지 않음(구성) · 판정이 지금의 사실이고 발화 아님 — 드 · 글에 정상이라 하지 않는다
+    for (const rules of [observeWatchRulesData({ all: null }), observeWatchRulesData({ all: allLine(false) })]) {
+      const { coverage } = await builtWith({ rules: () => envelope(rules) });
+      for (const key of NEW_SENDERS.rare) {
+        expect(logFacet(coverage, key), key).toMatchObject({ glyph: "드", tone: "neutral" });
+        expect(logFacet(coverage, key).text, key).not.toContain("정상");
+      }
+    }
+  });
+
   it("새로 로그를 보내는 다섯이 로그 보냄으로 보인다 - 로그의 시 단위 통계를 받지 못하면 받지 못함", async () => {
     const { coverage } = await builtWith({ logs: () => jsonBody({ success: false, error: { code: "query_failed" } }, 503) });
     for (const key of [...NEW_SENDERS.rare, ...NEW_SENDERS.regular]) {
@@ -355,12 +387,24 @@ describe("구성 요소로 보는 컨테이너는 구성 요소로 직접 본다
     expect(sectionRows(details(one, "ci-agent-158", "backend-postgres"), "헬스 감시")[0])
       .toBe("backend-deps: 구성 요소로 직접 · 정상 · 근거: 감시의 까닭에 이 구성 요소(postgres)의 이름이 없음 · 감시는 장애 · 까닭: 정상이 아닌 구성 요소: redis");
     expect(sectionRows(details(one, "ci-agent-158", "backend-redis"), "헬스 감시")).toContain(
-      "backend-deps: 구성 요소로 직접 · 장애 · 2026-11-25 12:50:00부터 · 근거: 감시의 까닭에 이 구성 요소(redis)의 이름이 있음 · 감시는 장애 · 까닭: 정상이 아닌 구성 요소: redis",
+      "backend-deps: 구성 요소로 직접 · 장애 · 감시가 장애가 된 때 2026-11-25 12:50:00 · 근거: 감시의 까닭에 이 구성 요소(redis)의 이름이 있음 · 감시는 장애 · 까닭: 정상이 아닌 구성 요소: redis",
     );
 
     const two = await builtWith({ monitors: monitorsWith({ down: { "backend-deps": "정상이 아닌 구성 요소: elasticsearch, embedding" } }) });
     expect(Object.fromEntries(Object.entries(BACKEND_COMPONENTS).map(([component, key]) => [component, watchOf(two.coverage, key).health.status])))
       .toEqual({ postgres: "up", redis: "up", elasticsearch: "down", embedding: "down" });
+  });
+
+  it("구성 요소로 보는 컨테이너는 구성 요소로 직접 본다 - 구성 요소로 가른 줄의 시각은 감시가 장애가 된 때로 밝힌다(그 구성 요소가 끊긴 때로 보이지 않는다 · 대조: 앱의 직접 줄은 그대로 부터)", async () => {
+    // 감시가 12:50 KST 에 postgres 로 장애가 됐고 지금 까닭에 redis 도 실렸다 — 12:50 은 redis 의 시각이 아니다
+    const result = await builtWith({ monitors: monitorsWith({ down: { "backend-deps": "정상이 아닌 구성 요소: postgres, redis" } }) });
+    for (const name of ["backend-redis", "backend-postgres"]) {
+      const row = sectionRows(details(result, "ci-agent-158", name), "헬스 감시").find((line) => line.startsWith("backend-deps:"))!;
+      expect(row, name).toContain("감시가 장애가 된 때 2026-11-25 12:50:00");
+      expect(row, name).not.toContain("12:50:00부터");
+    }
+    const appRow = sectionRows(details(result, "ci-agent-158", "backend-app-blue"), "헬스 감시").find((line) => line.startsWith("backend-deps:"))!;
+    expect(appRow).toContain("2026-11-25 12:50:00부터");
   });
 
   it("구성 요소로 보는 컨테이너는 구성 요소로 직접 본다 - 까닭의 꼴이 어긋나면 구성 요소 넷 모두 감시 전체의 상태(장애)를 따르고 정상으로 보이지 않는다", async () => {

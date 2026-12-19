@@ -82,7 +82,10 @@ describe("범례의 새 글자는 칩의 글자와 맞는다", () => {
     expect([componentGlyph, edgeGlyph, rareGlyph]).toEqual(["구", "엣", "드"]);
     expect(legend).toContain(`직 / ${componentGlyph} / 간 헬스 감시 직접 / 구성 요소로 직접 / 간접(정상)`);
     expect(legend).toContain(`${edgeGlyph} 엣지 감시자만 봄(상태 모름)`);
-    expect(legend).toContain(`${rareGlyph} 드물게 보냄(조용한 것이 정상)`);
+    expect(legend).toContain(`${rareGlyph} 드물게 보냄(최근에 없음 — 보내는 길이 끊긴 것과 가르지 못함`);
+    // 드의 범례는 조용함을 정상이라 단정하지 않는다
+    const rareLegend = legend.slice(legend.indexOf(`${rareGlyph} 드물게 보냄`), legend.indexOf(" · ✕"));
+    expect(rareLegend).not.toContain("정상");
     // 새 글자 셋은 범례의 다른 글자와 겹치지 않는다(각각 범례에 한 번)
     for (const glyph of [componentGlyph, edgeGlyph, rareGlyph]) expect(legend.split(" ").filter((word) => word === glyph), glyph).toHaveLength(1);
   });

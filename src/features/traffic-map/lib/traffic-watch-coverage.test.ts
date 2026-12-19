@@ -700,10 +700,14 @@ describe("받지 못한 값은 받지 못함으로 보인다", () => {
   it("받지 못한 값은 받지 못함으로 보인다 - /monitors 실패 → 표에 걸린 칩의 헬스 칸은 모두 받지 못함(정상이 아니다)", async () => {
     const { coverage } = built(await productionWatchView({ monitors: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) }));
     for (const watch of coverage.containers.values()) {
-      if (watch.health.monitors.length === 0) continue;
+      // 걸린 감시가 없어도 판으로 더하는 감시(alert-proxy)가 볼 수 있는 alert-nginx 는 본다
+      if (watch.health.monitors.length === 0 && watch.key !== "ci-agent-9/alert-nginx") continue;
       expect(watch.facets[3].tone, watch.key).not.toBe("ok");
       if (watch.health.relation !== "active_slot") expect(watch.facets[3].text, watch.key).toContain("받지 못함");
     }
+    expect(watchOf(coverage, "ci-agent-9/alert-nginx").facets[3]).toMatchObject({ glyph: "?", tone: "unknown" });
+    // 대조: 표에 감시가 없는 컨테이너는 받지 못해도 그대로 없음
+    expect(watchOf(coverage, "ci-agent-158/backend-redis-aof-rewrite").facets[3]).toMatchObject({ glyph: "–", tone: "neutral", text: "헬스 감시 없음" });
   });
 });
 
