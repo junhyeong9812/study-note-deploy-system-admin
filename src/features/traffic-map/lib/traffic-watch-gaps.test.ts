@@ -253,6 +253,12 @@ describe("새로 로그를 보내는 다섯이 로그 보냄으로 보인다", (
     const aof = details(result, "ci-agent-158", "backend-redis-aof-rewrite").sections.find((section) => section.title === "로그")!.rows;
     expect(aof.find((row) => row.label === "보내는 줄")).toMatchObject({ tone: "neutral" });
     expect(aof.find((row) => row.label === "보내는 줄")!.value).toMatch(/실패/);
+    // 드일 때 보내는 줄도 조용함을 정상이라 단정하지 않고 가르지 못한다는 사실을 적는다
+    for (const rows of [aof, details(result, "ci-agent-158", "observe-app-green").sections.find((section) => section.title === "로그")!.rows]) {
+      const sending = rows.find((row) => row.label === "보내는 줄")!.value;
+      expect(sending).not.toContain("정상");
+      expect(sending).toContain("보낼 일이 없어서인지 보내는 길이 끊겨서인지 이 화면은 가르지 못한다");
+    }
     expect(aof.find((row) => row.label === "마지막 수신")!.tone).toBe("neutral");
     const observe = details(result, "ci-agent-158", "observe-app-green").sections.find((section) => section.title === "로그")!.rows;
     expect(observe.find((row) => row.label === "보내는 줄")!.value).toMatch(/경고 이상/);
