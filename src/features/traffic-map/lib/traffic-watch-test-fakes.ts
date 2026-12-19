@@ -8,7 +8,7 @@
 import { createTrafficWatchClient } from "@/features/traffic-map/lib/traffic-watch-client";
 import type { TrafficWatchSnapshot } from "@/features/traffic-map/lib/traffic-watch-sources";
 import { fakeMapServer, trafficMapSnapshotOf, type FakeMapServer } from "@/features/traffic-map/lib/traffic-map-test-fakes";
-import { PRODUCTION_CONTAINERS, productionEdges } from "@/features/traffic-map/lib/traffic-server-map-test-fakes";
+import { PRODUCTION_CONTAINERS, productionEdges, type ProductionContainer } from "@/features/traffic-map/lib/traffic-server-map-test-fakes";
 import {
   buildTrafficMapView, type TrafficContainerServerView, type TrafficContainerSnapshot, type TrafficFiringRuleView, type TrafficMapView,
 } from "@/features/traffic-map/lib/traffic-map-view";
@@ -157,18 +157,20 @@ export async function readWatchSnapshot(upstream: WatchUpstream = {}): Promise<T
   return { rules, monitors, logHours };
 }
 
-/** 운영의 컨테이너 31 — 값(CPU · 메모리 · 재시작) · 측정 시각을 채운다(backend-app-blue 는 3.5% · 720,000,000 B · 2회). values 로 컨테이너마다 바꾼다. */
+/** 운영의 컨테이너 31 — 값(CPU · 메모리 · 재시작) · 측정 시각을 채운다(backend-app-blue 는 3.5% · 720,000,000 B · 2회). values 로 컨테이너마다 바꾼다.
+ * extra 는 서버 → 뒤에 더하는 컨테이너(운영에 없는 컨테이너로 표의 장치를 볼 때). */
 export function productionWatchContainers(options: {
   firing?: TrafficFiringRuleView[] | null; staleServers?: readonly string[]; measuredAt?: string | null;
   values?: Readonly<Record<string, Partial<{ cpuPct: number | null; memUsed: number | null; restarts: number | null; state: string | null }>>>;
   without?: readonly string[];
+  extra?: Readonly<Record<string, readonly ProductionContainer[]>>;
 } = {}): TrafficContainerSnapshot {
   const servers: TrafficContainerServerView[] = PRODUCTION_CONTAINERS.map((entry) => ({
     server: entry.server,
     measuredAt: options.measuredAt === undefined ? "2026-11-25T04:09:45.000Z" : options.measuredAt,
     stale: (options.staleServers ?? []).includes(entry.server),
     ageMilliseconds: (options.staleServers ?? []).includes(entry.server) ? 70 * 60_000 : 20_000,
-    containers: entry.containers.filter((container) => !(options.without ?? []).includes(container.name)).map((container) => ({
+    containers: [...entry.containers, ...(options.extra?.[entry.server] ?? [])].filter((container) => !(options.without ?? []).includes(container.name)).map((container) => ({
       name: container.name, project: container.project, state: container.state,
       cpuPct: container.name === "backend-app-blue" ? 3.5 : 0.4,
       memUsed: container.name === "backend-app-blue" ? 720_000_000 : 50_000_000,
