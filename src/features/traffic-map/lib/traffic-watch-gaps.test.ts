@@ -539,7 +539,7 @@ function coverageShape(coverage: TrafficWatchCoverage): unknown {
 describe("서버 쪽 해석과 브라우저 쪽 재해석은 같은 갈래를 낸다", () => {
   it("서버 쪽 해석과 브라우저 쪽 재해석은 같은 갈래를 낸다 - alert-proxy · 구성 요소의 까닭 · 드물게 보내는 앱 · 자원뿐인 컨테이너가 든 지도", async () => {
     const cases: { name: string; upstream: WatchUpstream }[] = [
-      { name: "구성 요소 장애 · alert-proxy 장애", upstream: { monitors: monitorsWith({ down: { "backend-deps": "정상이 아닌 구성 요소: redis, embedding" }, extra: [alertProxyRow("DOWN", "connect http://10.20.30.40:80 refused")] }) } },
+      { name: "구성 요소 장애 · alert-proxy 장애", upstream: { monitors: monitorsWith({ down: { "backend-deps": "정상이 아닌 구성 요소: redis, embedding" }, extra: [alertProxyRow("DOWN", "connect http://192.0.2.40:80 refused")] }) } },
       { name: "목록 받지 못함 · 통계에 새 서비스", upstream: { monitors: monitorsFailed, logs: () => envelope(observeLogStatsData(["front", "backend", "observe", "alert"])) } },
       { name: "운영과 같음", upstream: {} },
     ];
