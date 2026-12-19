@@ -1,6 +1,8 @@
 /** 감시의 표시 — 화면 모델(traffic-watch-coverage). 명세 traffic-map-flow 2절 task 03b 의 표에서 출발한다.
  * 기대값은 명세와 조사(log.md 12-13 20:37)에서 옮긴 것이다: 로그를 보내는 앱 = front-app · backend-app · llm-wrapper · admin-app · ci-cd-master · ci-cd-agent /
  * 통신을 읽는 것 = nginx 여섯 + ci-cd-master · ci-cd-agent(`.164` 의 llm-nginx · ci-cd-agent 는 못 읽음) / 헬스 감시 13 의 직접 · 간접 · 없음.
+ * 명세 watch-gaps 2절 task 04 로 바뀐 기대값: 로그를 보내는 앱에 observe-app(경고 이상만) · alert-app · claude-runner · runner-app · backend-redis-aof-rewrite(실패할 때만) ·
+ * 구성 요소로 보는 컨테이너(DB · Redis · 검색 엔진 · 임베딩 · ollama)는 간접이 아니라 구성 요소로 직접 · alert-app 은 엣지 감시자 · 판으로 더하는 alert-proxy 는 운영의 목록에 아직 없다.
  * 화면 모델은 실제 길로 만든다(가짜 응답 → 서버 쪽 해석 → buildTrafficMapView → buildTrafficServerMap → buildTrafficWatchCoverage). */
 import { describe, expect, it } from "vitest";
 import { formatBytes, formatPercent } from "@/features/resources/lib/resource-format";
@@ -74,29 +76,29 @@ function rowValue(detail: WatchDetails, title: string, label: string): string {
 const PRODUCTION_EXPECTED: Readonly<Record<string, string>> = {
   "ci-agent-158/backend-app-blue": "in|recent|not_target|direct|up|",
   "ci-agent-158/backend-app-green": "in|active_slot|not_target|active_slot|up|",
-  "ci-agent-158/backend-embedding": "in|not_sending|not_target|indirect|up|",
-  "ci-agent-158/backend-es": "in|not_sending|not_target|indirect|up|",
+  "ci-agent-158/backend-embedding": "in|not_sending|not_target|component|up|",
+  "ci-agent-158/backend-es": "in|not_sending|not_target|component|up|",
   "ci-agent-158/backend-nginx": "in|not_sending|read|indirect|up|",
-  "ci-agent-158/backend-postgres": "in|not_sending|not_target|indirect|up|",
-  "ci-agent-158/backend-redis": "in|not_sending|not_target|indirect|up|",
-  "ci-agent-158/backend-redis-aof-rewrite": "in|not_sending|not_target|none|-|자원뿐",
+  "ci-agent-158/backend-postgres": "in|not_sending|not_target|component|up|",
+  "ci-agent-158/backend-redis": "in|not_sending|not_target|component|up|",
+  "ci-agent-158/backend-redis-aof-rewrite": "in|rare_quiet|not_target|none|-|",
   "ci-agent-158/ci-cd-agent": "in|recent|read|direct|up|",
-  "ci-agent-158/claude-runner": "in|not_sending|not_target|direct|up|",
-  "ci-agent-158/observe-app-blue": "in|not_sending|not_target|active_slot|up|",
-  "ci-agent-158/observe-app-green": "in|not_sending|not_target|direct|up|",
+  "ci-agent-158/claude-runner": "in|quiet|not_target|direct|up|",
+  "ci-agent-158/observe-app-blue": "in|active_slot|not_target|active_slot|up|",
+  "ci-agent-158/observe-app-green": "in|rare_quiet|not_target|direct|up|",
   "ci-agent-158/observe-nginx": "in|not_sending|read|indirect|up|",
-  "ci-agent-158/observe-postgres": "in|not_sending|not_target|indirect|up|",
-  "ci-agent-158/runner-app": "in|not_sending|not_target|direct|up|",
+  "ci-agent-158/observe-postgres": "in|not_sending|not_target|component|up|",
+  "ci-agent-158/runner-app": "in|quiet|not_target|direct|up|",
   "ci-agent-164/ci-cd-agent": "in|recent|unreadable|direct|up|",
   "ci-agent-164/llm-nginx": "in|not_sending|unreadable|indirect|up|",
-  "ci-agent-164/llm-ollama": "in|not_sending|not_target|indirect|up|",
+  "ci-agent-164/llm-ollama": "in|not_sending|not_target|component|up|",
   "ci-agent-164/llm-wrapper-blue": "in|recent|not_target|direct|up|",
   "ci-agent-164/llm-wrapper-green": "in|active_slot|not_target|active_slot|up|",
   "ci-agent-9/admin-app-blue": "in|recent|not_target|direct|up|",
   "ci-agent-9/admin-app-green": "in|active_slot|not_target|active_slot|up|",
   "ci-agent-9/admin-nginx": "in|not_sending|read|indirect|up|",
-  "ci-agent-9/alert-app-blue": "in|not_sending|not_target|none|-|자원뿐",
-  "ci-agent-9/alert-app-green": "in|not_sending|not_target|none|-|자원뿐",
+  "ci-agent-9/alert-app-blue": "in|active_slot|not_target|active_slot|-|",
+  "ci-agent-9/alert-app-green": "in|quiet|not_target|edge_watchdog|-|",
   "ci-agent-9/alert-nginx": "in|not_sending|read|none|-|",
   "ci-agent-9/ci-cd-agent": "in|recent|read|direct|up|",
   "ci-agent-9/ci-cd-master": "in|recent|read|direct|up|",
@@ -124,6 +126,8 @@ describe("칩에 감시의 갈래를 표시한다", () => {
       "ci-agent-164/ci-cd-agent": "ci-agent-164", "ci-agent-164/llm-wrapper-blue": "llm-wrapper", "ci-agent-164/llm-wrapper-green": "llm-wrapper",
       "ci-agent-9/admin-app-blue": "admin", "ci-agent-9/admin-app-green": "admin", "ci-agent-9/ci-cd-agent": "ci-agent-9", "ci-agent-9/ci-cd-master": "ci-master",
       "ci-agent-9/front-app-blue": "front", "ci-agent-9/front-app-green": "front",
+      "ci-agent-158/observe-app-blue": "observe", "ci-agent-158/observe-app-green": "observe", "ci-agent-9/alert-app-blue": "alert", "ci-agent-9/alert-app-green": "alert",
+      "ci-agent-158/claude-runner": "claude-runner", "ci-agent-158/runner-app": "practice-runner", "ci-agent-158/backend-redis-aof-rewrite": "redis-aof-rewrite",
     });
   });
 
@@ -310,28 +314,34 @@ describe("헬스 감시를 직접 간접 없음으로 가른다", () => {
       "ci-agent-164/ci-cd-agent", "ci-agent-164/llm-wrapper-blue",
       "ci-agent-9/admin-app-blue", "ci-agent-9/ci-cd-agent", "ci-agent-9/ci-cd-master", "ci-agent-9/front-app-blue",
     ]);
-    expect(byRelation("indirect")).toEqual([
-      "ci-agent-158/backend-embedding", "ci-agent-158/backend-es", "ci-agent-158/backend-nginx", "ci-agent-158/backend-postgres", "ci-agent-158/backend-redis",
-      "ci-agent-158/observe-nginx", "ci-agent-158/observe-postgres", "ci-agent-164/llm-nginx", "ci-agent-164/llm-ollama", "ci-agent-9/admin-nginx", "ci-agent-9/front-nginx",
+    expect(byRelation("component")).toEqual([
+      "ci-agent-158/backend-embedding", "ci-agent-158/backend-es", "ci-agent-158/backend-postgres", "ci-agent-158/backend-redis",
+      "ci-agent-158/observe-postgres", "ci-agent-164/llm-ollama",
     ]);
-    expect(byRelation("none")).toEqual(["ci-agent-158/backend-redis-aof-rewrite", "ci-agent-9/alert-app-blue", "ci-agent-9/alert-app-green", "ci-agent-9/alert-nginx"]);
+    expect(byRelation("indirect")).toEqual([
+      "ci-agent-158/backend-nginx", "ci-agent-158/observe-nginx", "ci-agent-164/llm-nginx", "ci-agent-9/admin-nginx", "ci-agent-9/front-nginx",
+    ]);
+    expect(byRelation("edge_watchdog")).toEqual(["ci-agent-9/alert-app-green"]);
+    expect(byRelation("none")).toEqual(["ci-agent-158/backend-redis-aof-rewrite", "ci-agent-9/alert-nginx"]);
     // 감시마다 이어진 컨테이너와 그 관계 — 배포 에이전트의 셋은 그 서비스의 서버로 갈린다
     const linked = (monitor: string) => [...coverage.containers.values()].flatMap((watch) => watch.health.monitors.filter((link) => link.name === monitor).map((link) => `${watch.key}:${link.relation}`)).sort();
     expect(linked("backend-deps")).toEqual([
-      "ci-agent-158/backend-app-blue:direct", "ci-agent-158/backend-app-green:direct", "ci-agent-158/backend-embedding:indirect", "ci-agent-158/backend-es:indirect",
-      "ci-agent-158/backend-nginx:indirect", "ci-agent-158/backend-postgres:indirect", "ci-agent-158/backend-redis:indirect",
+      "ci-agent-158/backend-app-blue:direct", "ci-agent-158/backend-app-green:direct", "ci-agent-158/backend-embedding:component", "ci-agent-158/backend-es:component",
+      "ci-agent-158/backend-nginx:indirect", "ci-agent-158/backend-postgres:component", "ci-agent-158/backend-redis:component",
     ]);
     expect(linked("deploy-agent-front")).toEqual(["ci-agent-9/ci-cd-agent:direct"]);
     expect(linked("deploy-agent-backend")).toEqual(["ci-agent-158/ci-cd-agent:direct"]);
     expect(linked("deploy-agent-llm")).toEqual(["ci-agent-164/ci-cd-agent:direct"]);
-    expect(linked("llm")).toEqual(["ci-agent-164/llm-nginx:indirect", "ci-agent-164/llm-ollama:indirect", "ci-agent-164/llm-wrapper-blue:direct", "ci-agent-164/llm-wrapper-green:direct"]);
+    expect(linked("llm")).toEqual(["ci-agent-164/llm-nginx:indirect", "ci-agent-164/llm-ollama:component", "ci-agent-164/llm-wrapper-blue:direct", "ci-agent-164/llm-wrapper-green:direct"]);
     expect(linked("observe")).toEqual([
-      "ci-agent-158/backend-redis:indirect", "ci-agent-158/observe-app-blue:direct", "ci-agent-158/observe-app-green:direct", "ci-agent-158/observe-nginx:indirect", "ci-agent-158/observe-postgres:indirect",
+      "ci-agent-158/backend-redis:component", "ci-agent-158/observe-app-blue:direct", "ci-agent-158/observe-app-green:direct", "ci-agent-158/observe-nginx:indirect", "ci-agent-158/observe-postgres:component",
     ]);
-    // 글자: 직접 · 간접 · 없음이 다른 글자와 글
+    // 글자: 직접 · 구성 요소로 직접 · 간접 · 없음이 다른 글자와 글
     const health = (key: string) => watchOf(coverage, key).facets[3];
-    expect([health("ci-agent-158/backend-app-blue").glyph, health("ci-agent-158/backend-es").glyph, health("ci-agent-9/alert-nginx").glyph]).toEqual(["직", "간", "–"]);
-    expect(health("ci-agent-158/backend-es").text).toContain("간접");
+    expect([health("ci-agent-158/backend-app-blue").glyph, health("ci-agent-158/backend-es").glyph, health("ci-agent-158/backend-nginx").glyph, health("ci-agent-9/alert-nginx").glyph])
+      .toEqual(["직", "구", "간", "–"]);
+    expect(health("ci-agent-158/backend-es").text).toContain("구성 요소로 직접");
+    expect(health("ci-agent-158/backend-nginx").text).toContain("간접");
     expect(health("ci-agent-9/alert-nginx").text).toContain("없음");
   });
 
@@ -355,7 +365,7 @@ describe("헬스 감시를 직접 간접 없음으로 가른다", () => {
 
     const notReceived = built(await productionWatchView({ monitors: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) })).coverage;
     expect(watchOf(notReceived, "ci-agent-158/backend-app-blue").health).toMatchObject({ relation: "direct", status: "not_received" });
-    expect(watchOf(notReceived, "ci-agent-158/backend-es").health).toMatchObject({ relation: "indirect", status: "not_received" });
+    expect(watchOf(notReceived, "ci-agent-158/backend-es").health).toMatchObject({ relation: "component", status: "not_received" });
     expect(watchOf(notReceived, "ci-agent-158/backend-app-blue").facets[3].text).toContain("받지 못함");
     expect(watchOf(notReceived, "ci-agent-158/backend-app-blue").facets[3].tone).toBe("unknown");
   });
@@ -375,7 +385,10 @@ describe("감시 목록에서 빠진 감시는 정상으로 치지 않는다", (
       expect(watch.facets[3].text, key).toContain("받지 못함");
     }
     expect(sectionRows(details(result, "ci-agent-158", "backend-app-blue"), "헬스 감시")).toEqual(["backend: 직접 · 정상", `backend-deps: 직접 · ${NOT_LISTED}`]);
-    expect(sectionRows(details(result, "ci-agent-158", "backend-es"), "헬스 감시")).toEqual([`backend-deps: 간접 · ${NOT_LISTED}`]);
+    expect(sectionRows(details(result, "ci-agent-158", "backend-es"), "헬스 감시")).toEqual([
+      `backend-deps: 구성 요소로 직접 · ${NOT_LISTED}`,
+      "한계(backend-deps): backend-app 이 죽으면 backend-deps 감시는 이 컨테이너를 함께 확인하지 못한다 — 그때 이 감시의 장애는 이 컨테이너의 장애가 아닐 수 있다",
+    ]);
     // 묶음의 자세히 보기에도 그 감시의 줄
     const box = boxOf(result.map, "ci-agent-158");
     const group = groupWatchDetails({ view: result.view, box, group: box.groups.find((candidate) => candidate.service === "backend")!, coverage: result.coverage });
@@ -394,13 +407,18 @@ describe("감시 목록에서 빠진 감시는 정상으로 치지 않는다", (
     expect(watchOf(unknownToo, "ci-agent-158/backend-app-blue").facets[3].text).toContain("받지 못함");
   });
 
-  it("감시 목록에서 빠진 감시는 정상으로 치지 않는다 - 빈 목록이면 표에 걸린 칩은 모두 받지 못함 · 표에 감시가 없는 칩은 그대로 없음 · 자원뿐은 그대로 셋", async () => {
+  it("감시 목록에서 빠진 감시는 정상으로 치지 않는다 - 빈 목록이면 표에 걸린 칩은 모두 받지 못함 · 표에 감시가 없는 칩은 그대로 없음 · 자원뿐은 운영과 같이 없다", async () => {
     const result = built(await productionWatchView({ monitors: () => envelope({ monitors: [], last_round_at: "2026-11-25T04:09:58Z", undelivered: 0 }) }));
     for (const watch of result.coverage.containers.values()) {
-      const tabled = PRODUCTION_EXPECTED[watch.key].split("|")[3] !== "none";
-      if (!tabled) {
+      const expectedRelation = PRODUCTION_EXPECTED[watch.key].split("|")[3];
+      if (expectedRelation === "none") {
         expect(watch.health.relation, watch.key).toBe("none");
         expect(watch.facets[3].text, watch.key).toBe("헬스 감시 없음");
+        continue;
+      }
+      // 엣지 감시자만 보는 칩은 감시 목록과 무관하다(상태를 받지 않는 정적 표시)
+      if (expectedRelation === "edge_watchdog") {
+        expect(watch.health.relation, watch.key).toBe("edge_watchdog");
         continue;
       }
       expect(watch.health.relation, watch.key).not.toBe("none");
@@ -408,8 +426,7 @@ describe("감시 목록에서 빠진 감시는 정상으로 치지 않는다", (
       if (watch.health.relation !== "active_slot") expect(watch.facets[3].text, watch.key).toContain("받지 못함");
     }
     expect(sectionRows(details(result, "ci-agent-9", "admin-app-blue"), "헬스 감시")).toEqual([`admin: 직접 · ${NOT_LISTED}`]);
-    expect([...result.coverage.containers.values()].filter((watch) => watch.onlyResource).map((watch) => watch.key).sort())
-      .toEqual(["ci-agent-158/backend-redis-aof-rewrite", "ci-agent-9/alert-app-blue", "ci-agent-9/alert-app-green"]);
+    expect([...result.coverage.containers.values()].filter((watch) => watch.onlyResource).map((watch) => watch.key).sort()).toEqual([]);
   });
 });
 
@@ -465,18 +482,18 @@ describe("쉬는 자리는 활성 자리만 감시로 보인다", () => {
 });
 
 describe("자원 지표만 있는 컨테이너를 표시한다", () => {
-  it("자원 지표만 있는 컨테이너를 표시한다 - 운영에서 정확히 셋", async () => {
+  it("자원 지표만 있는 컨테이너를 표시한다 - 운영에서 없다(aof-rewrite 는 로그를 보내고 alert-app 은 엣지 감시자가 본다)", async () => {
     const { coverage } = built(await productionWatchView());
     const gaps = [...coverage.containers.values()].filter((watch) => watch.onlyResource).map((watch) => watch.key).sort();
-    expect(gaps).toEqual(["ci-agent-158/backend-redis-aof-rewrite", "ci-agent-9/alert-app-blue", "ci-agent-9/alert-app-green"]);
+    expect(gaps).toEqual([]);
   });
 
   it("자원 지표만 있는 컨테이너를 표시한다 - 헬스 감시 목록을 받지 못했을 때는 자원뿐으로 단정하지 않는다", async () => {
     const { coverage } = built(await productionWatchView({ monitors: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) }));
     expect([...coverage.containers.values()].filter((watch) => watch.onlyResource).map((watch) => watch.key)).toEqual([]);
-    // 대조: 로그 · 통신이 실패해도 표만으로 가르는 갈래는 그대로이고, 감시 목록만 받으면 다시 셋이다
+    // 대조: 로그 · 통신이 실패해도 표만으로 가르는 갈래는 그대로이고, 감시 목록만 받으면 운영과 같다(없음)
     const logsFailed = built(await productionWatchView({ logs: () => jsonBody({ success: false, error: { code: "query_failed" } }, 503), rules: () => jsonBody({}, 404) })).coverage;
-    expect([...logsFailed.containers.values()].filter((watch) => watch.onlyResource)).toHaveLength(3);
+    expect([...logsFailed.containers.values()].filter((watch) => watch.onlyResource)).toHaveLength(0);
   });
 });
 
@@ -559,15 +576,18 @@ describe("누르면 그 컨테이너의 감시를 자세히 보인다", () => {
     expect(frontServer.rows.find((row) => row.label === "메모리")!.value).toContain("발화 아님");
   });
 
-  it("누르면 그 컨테이너의 감시를 자세히 보인다 - 간접뿐인 컨테이너(backend-postgres) · 빈틈인 컨테이너(backend-redis-aof-rewrite)", async () => {
+  it("누르면 그 컨테이너의 감시를 자세히 보인다 - 구성 요소로 보는 컨테이너(backend-postgres) · 헬스 감시가 없는 컨테이너(backend-redis-aof-rewrite — 로그를 보내 빈틈은 아니다)", async () => {
     const view = await productionWatchView();
     const postgres = details(built(view), "ci-agent-158", "backend-postgres", DEPENDENCIES);
-    expect(sectionRows(postgres, "헬스 감시")).toEqual(["backend-deps: 간접 · 정상"]);
+    expect(sectionRows(postgres, "헬스 감시")).toEqual([
+      "backend-deps: 구성 요소로 직접 · 정상",
+      "한계(backend-deps): backend-app 이 죽으면 backend-deps 감시는 이 컨테이너를 함께 확인하지 못한다 — 그때 이 감시의 장애는 이 컨테이너의 장애가 아닐 수 있다",
+    ]);
     expect(sectionRows(postgres, "의존 헬스")).toEqual(["backend → postgres: 연결됨 · 2ms"]);
     expect(sectionRows(postgres, "로그")[0]).toMatch(/보내지 않는/);
     expect(postgres.links.map((link) => link.label)).toEqual(["자원 화면", "문제 화면"]);
     const gap = details(built(view), "ci-agent-158", "backend-redis-aof-rewrite", DEPENDENCIES);
-    expect(sectionRows(gap, "지금").some((row) => row.startsWith("감시 빈틈:"))).toBe(true);
+    expect(sectionRows(gap, "지금").some((row) => row.startsWith("감시 빈틈:"))).toBe(false);
     expect(sectionRows(gap, "헬스 감시")).toHaveLength(1);
     expect(sectionRows(gap, "헬스 감시")[0]).toMatch(/^걸린 감시: 없음/);
     expect(gap.sections.some((section) => section.title === "의존 헬스")).toBe(false);
@@ -581,8 +601,8 @@ describe("누르면 그 컨테이너의 감시를 자세히 보인다", () => {
     const group = box.groups.find((candidate) => candidate.service === "backend")!;
     const detail = groupWatchDetails({ view: built158.view, box, group, coverage: built158.coverage });
     expect(sectionRows(detail, "컨테이너").map((row) => row.split(":")[0]).sort()).toEqual(group.containers!.map((chip) => chip.name).sort());
-    expect(sectionRows(detail, "컨테이너").find((row) => row.startsWith("backend-redis-aof-rewrite:"))).toContain("감시 빈틈");
-    expect(sectionRows(detail, "헬스 감시").sort()).toEqual(["backend-deps: 직접 · 정상", "backend: 직접 · 정상", "observe: 간접 · 정상"].sort());
+    expect(sectionRows(detail, "컨테이너").find((row) => row.startsWith("backend-redis-aof-rewrite:"))).toContain("드 로그 드물게 보냄");
+    expect(sectionRows(detail, "헬스 감시").sort()).toEqual(["backend-deps: 직접 · 정상", "backend: 직접 · 정상", "observe: 구성 요소로 직접 · 정상"].sort());
     expect(detail.links.map((link) => link.href)).toEqual(["/logs?service=backend", "/resources?range=1h", "/incidents"]);
   });
 
@@ -680,10 +700,14 @@ describe("받지 못한 값은 받지 못함으로 보인다", () => {
   it("받지 못한 값은 받지 못함으로 보인다 - /monitors 실패 → 표에 걸린 칩의 헬스 칸은 모두 받지 못함(정상이 아니다)", async () => {
     const { coverage } = built(await productionWatchView({ monitors: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) }));
     for (const watch of coverage.containers.values()) {
-      if (watch.health.monitors.length === 0) continue;
+      // 걸린 감시가 없어도 판으로 더하는 감시(alert-proxy)가 볼 수 있는 alert-nginx 는 본다
+      if (watch.health.monitors.length === 0 && watch.key !== "ci-agent-9/alert-nginx") continue;
       expect(watch.facets[3].tone, watch.key).not.toBe("ok");
       if (watch.health.relation !== "active_slot") expect(watch.facets[3].text, watch.key).toContain("받지 못함");
     }
+    expect(watchOf(coverage, "ci-agent-9/alert-nginx").facets[3]).toMatchObject({ glyph: "?", tone: "unknown" });
+    // 대조: 표에 감시가 없는 컨테이너는 받지 못해도 그대로 없음
+    expect(watchOf(coverage, "ci-agent-158/backend-redis-aof-rewrite").facets[3]).toMatchObject({ glyph: "–", tone: "neutral", text: "헬스 감시 없음" });
   });
 });
 
@@ -761,8 +785,8 @@ describe("고정 표의 근거 대조", () => {
   const targetMatchesSomething = (target: { container: string } | { slots: string }) => ("slots" in target
     ? [...productionNames].some((name) => name === `${target.slots}-blue` || name === `${target.slots}-green`) : productionNames.has(target.container));
 
-  it("헬스 감시 표의 열셋이 운영의 감시 이름 13 과 집합으로 같다", () => {
-    expect(Object.keys(HEALTH_MONITOR_CONTAINERS).sort()).toEqual([...PRODUCTION_MONITOR_NAMES].sort());
+  it("헬스 감시 표의 열넷이 운영의 감시 이름 13 과 판으로 더하는 alert-proxy 다", () => {
+    expect(Object.keys(HEALTH_MONITOR_CONTAINERS).sort()).toEqual([...PRODUCTION_MONITOR_NAMES, "alert-proxy"].sort());
   });
 
   it("표가 가리키는 컨테이너 이름이 운영 31개 안에 있다(블루/그린의 두 자리 포함)", () => {
@@ -780,7 +804,9 @@ describe("고정 표의 근거 대조", () => {
 
   it("로그를 보내는 앱 · 통신을 읽는 컨테이너의 표가 조사와 맞는다", () => {
     const senders = LOG_SENDING_CONTAINERS.map((entry) => ("slots" in entry.target ? entry.target.slots : entry.target.container)).sort();
-    expect(senders).toEqual(["admin-app", "backend-app", "ci-cd-agent", "ci-cd-master", "front-app", "llm-wrapper"]);
+    expect(senders).toEqual([
+      "admin-app", "alert-app", "backend-app", "backend-redis-aof-rewrite", "ci-cd-agent", "ci-cd-master", "claude-runner", "front-app", "llm-wrapper", "observe-app", "runner-app",
+    ]);
     expect([...TRAFFIC_READ_CONTAINERS].sort()).toEqual(["admin-nginx", "alert-nginx", "backend-nginx", "ci-cd-agent", "ci-cd-master", "front-nginx", "llm-nginx", "observe-nginx"]);
   });
 

@@ -1,11 +1,13 @@
 /** 컨테이너마다 감시의 갈래 넷(순수 — 브라우저 조각도 쓴다: 서버 모듈 · 설정 · 클라이언트 · fetch 를 값으로 가져오지 않는다).
  * 그림 모델(traffic-server-boxes)의 칩 + 화면 모델(traffic-map-view — 자원 지표 · 통신 · 감시의 출처 셋) → 칩마다
  * - 자원 지표: 들어옴 / 오래됨 / 낡음을 모름 · 재시작 규칙이 이 컨테이너에 넘어 있는가.
- * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴(전체 무소식 감시가 발화 중이면 대상이 아닌 서비스도) / 무소식 감시 대상이 아닌 서비스가 조용함 / 조용한데 대상인지 모름(규칙을 받지 못함) / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
+ * - 로그: 보냄 · 최근에 들어옴 / 보내는 대상인데 안 들어옴(전체 무소식 감시가 발화 중이면 대상이 아닌 서비스도) / 무소식 감시 대상이 아닌 서비스가 조용함 / 조용한데 대상인지 모름(규칙을 받지 못함) /
+ *   드물게 보내는 앱이 조용함(경고 이상만 · 실패할 때만 보낸다 — 규칙을 받았고 대상이 아니고 전체 무소식 감시가 발화 중이 아니라고 판정됐거나 설정되지 않았을 때 · 보내는 길이 끊긴 것과 가르지 못한다) / 로그를 보내지 않는 컨테이너 / (쉬는 자리) 활성 자리가 보냄 / 받지 못함.
  * - 통신: 접속 기록을 읽음 / 읽지 못함 / 읽는 대상이 아님 / 이 서버의 수집이 밀림(읽는지 모름) / 이 서버의 수집 상태를 받지 못함.
- * - 헬스 감시: 직접 / 간접 / 없음 / (쉬는 자리) 활성 자리만 감시 + 지금 상태(감시 이름의 고정 표 — HEALTH_MONITOR_CONTAINERS).
+ * - 헬스 감시: 직접 / 구성 요소로 직접 / 간접 / 없음 / (쉬는 자리) 활성 자리만 감시 + 지금 상태(감시 이름의 고정 표 — HEALTH_MONITOR_CONTAINERS) ·
+ *   엣지 감시자가 봄(알림 서버의 감시 목록에 없는 감시 — 상태를 받지 않는 정적 표시 · EDGE_WATCHED_CONTAINERS).
  * 어느 갈래에서도 감시되지 않는 컨테이너(자원 지표뿐)를 가르고, 표에 없거나 지도의 컨테이너와 잇지 못한 감시는 따로 낸다.
- * 고정 표 셋(헬스 감시 · 로그를 보내는 앱 · 통신을 읽는 컨테이너)은 저장소의 설정에서 옮긴 것이다 — 근거는 표마다의 주석.
+ * 고정 표 넷(헬스 감시 · 엣지 감시자 · 로그를 보내는 앱 · 통신을 읽는 컨테이너)은 저장소의 설정에서 옮긴 것이다 — 근거는 표마다의 주석.
  * 받지 못한 출처의 갈래는 "받지 못함"이다(정상 · 없음으로 보이지 않는다). 자세히 보기의 글(containerWatchDetails · groupWatchDetails)도 여기서 만든다. */
 import { formatDuration, formatKoreanTime } from "@/features/deploys/lib/deploy-format";
 import { LOG_QUERY_DEFAULT_LIMIT } from "@/features/logs/lib/log-query";
@@ -18,7 +20,7 @@ import {
 } from "@/features/traffic-map/lib/traffic-server-boxes";
 import type { TrafficContainerView, TrafficMapView } from "@/features/traffic-map/lib/traffic-map-view";
 import {
-  SERVER_RULE_NAMES, type LogSilentLine, type LogSilentServiceLine, type ResourceRuleView, type WatchMonitorView, type WatchReceived,
+  SERVER_RULE_NAMES, type LogSilentLine, type LogSilentServiceLine, type MonitorState, type ResourceRuleView, type WatchMonitorView, type WatchReceived,
 } from "@/features/traffic-map/lib/traffic-watch-sources";
 import { UPSTREAM_FAILURE_MESSAGES } from "@/shared/lib/upstream-result";
 
@@ -28,40 +30,82 @@ import { UPSTREAM_FAILURE_MESSAGES } from "@/shared/lib/upstream-result";
  * 그 서비스가 사는 서버의 컨테이너(`ci-cd-agent` 는 서버마다 하나 — 배포 에이전트의 감시는 서비스의 서버로 가른다). */
 export type WatchContainerTarget = { container: string; onServerOf?: string } | { slots: string };
 
-/** 헬스 감시 이름 → 컨테이너(알림 서버 `src/main/resources/monitors.yml` 의 열둘 + 알림 서버가 스스로 더하는 `observe-undelivered`).
- * 직접 = 그 서비스의 앱(또는 그 컨테이너 자신)을 보는 감시. 간접 = 그 감시가 거쳐 가는 nginx · 그 감시가 구성 요소로 보는 컨테이너
- * (`backend-deps` 의 components = DB · Redis · 검색 엔진 · 임베딩 — backend DependencyHealthController · `llm` 의 /health 는 ollama 가 없으면 503 —
- * llm wrapper/src/app/api.py · `observe` 의 /health 는 Redis(backend 의 것 — observe docker-compose.yml 의 주석) · DB 에 닿지 못하면 503 — observe README "헬스").
+/** 구성 요소로 보는 컨테이너 — component 는 그 감시가 장애의 까닭에 싣는 구성 요소의 이름(까닭에서 구성 요소마다의 상태를 읽을 수 있는 감시만 · 아니면 null). */
+export interface WatchComponentTarget {
+  container: string;
+  component: string | null;
+}
+
+export interface HealthMonitorEntry {
+  direct: readonly WatchContainerTarget[];
+  /** 그 감시가 구성 요소로 상태를 실제로 확인하는 컨테이너(구성 요소로 직접) */
+  components?: readonly WatchComponentTarget[];
+  /** 그 감시가 거쳐 가기만 하는 컨테이너(nginx — 간접) */
+  indirect: readonly WatchContainerTarget[];
+  /** 운영에 판으로 더하는 감시 — 받은 감시 목록에 그 이름이 있을 때만 잇는다(더하기 전 · 목록을 받지 못한 때에는 "헬스 감시 없음" 그대로) */
+  linkOnlyWhenListed?: true;
+}
+
+/** 헬스 감시 이름 → 컨테이너(알림 서버 `src/main/resources/monitors.yml` 의 열둘 + 알림 서버가 스스로 더하는 `observe-undelivered` + 판으로 더하는 `alert-proxy`).
+ * 직접 = 그 서비스의 앱(또는 그 컨테이너 자신)을 보는 감시. 구성 요소로 직접 = 그 감시가 구성 요소로 상태를 확인하는 컨테이너
+ * (`backend-deps` 의 components = DB · Redis · 검색 엔진 · 임베딩 — backend DependencyHealthController · 장애의 까닭은 "정상이 아닌 구성 요소: <이름>, …" — alert MonitorProbe ·
+ * `llm` 의 /health 는 ollama 가 없으면 503 — llm wrapper/src/app/api.py · `observe` 의 /health 는 Redis(backend 의 것 — observe docker-compose.yml 의 주석) · DB 에 닿지 못하면 503 — observe README "헬스").
+ * 간접 = 그 감시가 거쳐 가는 nginx(nginx 가 죽어도 감시는 장애를 보지만 nginx 의 상태를 따로 확인하지 않는다).
+ * `alert-proxy` = 알림 서버가 자기 앞의 nginx 를 LAN 주소로 본다(알림 서버 설정과 판 — 운영에 더하기 전에는 목록에 없다).
  * 이 표에 없는 감시 이름은 버리지 않고 "컨테이너와 잇지 못한 감시"로 낸다. */
-export const HEALTH_MONITOR_CONTAINERS: Readonly<Record<string, { direct: readonly WatchContainerTarget[]; indirect: readonly WatchContainerTarget[] }>> = {
+export const HEALTH_MONITOR_CONTAINERS: Readonly<Record<string, HealthMonitorEntry>> = {
   front: { direct: [{ slots: "front-app" }], indirect: [{ container: "front-nginx" }] },
   backend: { direct: [{ slots: "backend-app" }], indirect: [{ container: "backend-nginx" }] },
   "backend-deps": {
     direct: [{ slots: "backend-app" }],
-    indirect: [{ container: "backend-nginx" }, { container: "backend-postgres" }, { container: "backend-redis" }, { container: "backend-es" }, { container: "backend-embedding" }],
+    components: [
+      { container: "backend-postgres", component: "postgres" }, { container: "backend-redis", component: "redis" },
+      { container: "backend-es", component: "elasticsearch" }, { container: "backend-embedding", component: "embedding" },
+    ],
+    indirect: [{ container: "backend-nginx" }],
   },
-  llm: { direct: [{ slots: "llm-wrapper" }], indirect: [{ container: "llm-nginx" }, { container: "llm-ollama" }] },
+  llm: { direct: [{ slots: "llm-wrapper" }], components: [{ container: "llm-ollama", component: null }], indirect: [{ container: "llm-nginx" }] },
   "deploy-master": { direct: [{ container: "ci-cd-master" }], indirect: [] },
   "deploy-agent-front": { direct: [{ container: "ci-cd-agent", onServerOf: "front" }], indirect: [] },
   "deploy-agent-backend": { direct: [{ container: "ci-cd-agent", onServerOf: "backend" }], indirect: [] },
   "deploy-agent-llm": { direct: [{ container: "ci-cd-agent", onServerOf: "llm-wrapper" }], indirect: [] },
-  observe: { direct: [{ slots: "observe-app" }], indirect: [{ container: "observe-nginx" }, { container: "observe-postgres" }, { container: "backend-redis" }] },
+  observe: {
+    direct: [{ slots: "observe-app" }],
+    components: [{ container: "observe-postgres", component: null }, { container: "backend-redis", component: null }],
+    indirect: [{ container: "observe-nginx" }],
+  },
   "observe-undelivered": { direct: [{ slots: "observe-app" }], indirect: [] },
   admin: { direct: [{ slots: "admin-app" }], indirect: [{ container: "admin-nginx" }] },
   "claude-runner": { direct: [{ container: "claude-runner" }], indirect: [] },
   "practice-runner": { direct: [{ container: "runner-app" }], indirect: [] },
+  "alert-proxy": { direct: [{ container: "alert-nginx" }], indirect: [], linkOnlyWhenListed: true },
 };
+
+/** `backend-deps` 의 장애 까닭 가운데 구성 요소의 이름을 싣는 꼴(alert MonitorProbe 의 componentsResult) — 이 꼴이 아니면(앱이 답하지 않음 · 본문이 깨짐) 구성 요소마다 가르지 않는다. */
+const COMPONENTS_DOWN_REASON = /^정상이 아닌 구성 요소: ([a-z0-9_-]+(?:, [a-z0-9_-]+)*)$/;
+
+/** 엣지 서버의 감시자가 보는 컨테이너(alert `edge/watchdog.sh` — 1분마다 front 를 거쳐 알림 서버의 /health 를 본다 · 안 보이면 엣지에서 바로 알린다).
+ * 알림 서버의 감시 목록(/monitors)에 나오지 않는다 — 지도는 그 상태를 받지 않는다(정적 표시 · 정상으로도 장애로도 보이지 않는다). */
+export const EDGE_WATCHED_CONTAINERS: readonly WatchContainerTarget[] = [{ slots: "alert-app" }];
 
 /** 로그를 보내는 앱 → 로그의 서비스 이름(앱의 `SERVER_NAME` — 로그 줄 `requestId:server-name:message` 의 가운데 · 각 저장소의 docker-compose.yml ·
  * ci-cd `.env.example`). 배포 에이전트는 서버마다 `SERVER_NAME` 이 그 서버의 이름이다(`ci-agent-158`) — service null 은 "그 서버의 이름".
- * 이 밖(observe · alert · claude-runner · runner-app · nginx · DB …)은 관측 서버로 로그를 보내지 않는다. */
-export const LOG_SENDING_CONTAINERS: readonly { target: WatchContainerTarget; service: string | null }[] = [
+ * sendsOnly = 드물게 보내는 앱이 보내는 줄(observe 는 경고 이상만 · backend 의 redis-aof-rewrite 는 실패하거나 주기 설정이 틀린 때만 — backend docker-compose.yml) —
+ * 최근에 들어온 줄이 없는 것만으로는 "안 들어옴"(문제)으로 보이지 않는다(보낼 일이 없었는지 보내는 길이 끊겼는지는 가르지 못한다) —
+ * 규칙을 받지 못했거나 전체 무소식 감시가 발화 중이거나 그 상태를 모르면 평소 보내는 앱과 같은 갈래(LogState 의 rare_quiet).
+ * 이 밖(nginx · DB · 검색 엔진 · 임베딩 · ollama …)은 관측 서버로 로그를 보내지 않는다. */
+export const LOG_SENDING_CONTAINERS: readonly { target: WatchContainerTarget; service: string | null; sendsOnly?: string }[] = [
   { target: { slots: "front-app" }, service: "front" },
   { target: { slots: "backend-app" }, service: "backend" },
   { target: { slots: "llm-wrapper" }, service: "llm-wrapper" },
   { target: { slots: "admin-app" }, service: "admin" },
   { target: { container: "ci-cd-master" }, service: "ci-master" },
   { target: { container: "ci-cd-agent" }, service: null },
+  { target: { slots: "observe-app" }, service: "observe", sendsOnly: "경고 이상의 줄만" },
+  { target: { slots: "alert-app" }, service: "alert" },
+  { target: { container: "claude-runner" }, service: "claude-runner" },
+  { target: { container: "runner-app" }, service: "practice-runner" },
+  { target: { container: "backend-redis-aof-rewrite" }, service: "redis-aof-rewrite", sendsOnly: "다시 쓰기가 실패하거나 주기 설정이 틀린 때의 한 줄만" },
 ];
 
 /** 통신 수집(배포 에이전트 — `TRAFFIC_CONTAINERS`)이 접속 기록을 읽는 컨테이너 — 서비스마다의 nginx 와 배포의 마스터 · 에이전트
@@ -113,22 +157,31 @@ export interface WatchFacet {
 export type ResourceState = "in" | "stale" | "freshness_unknown";
 /** quiet 최근에 로그가 없지만 무소식 감시의 대상이 아닌 서비스(조용한 것이 정상일 수 있다 — 문제로 그리지 않는다) ·
  * quiet_target_unknown 최근에 로그가 없는데 감시 규칙을 받지 못해 무소식 감시의 대상인지 모른다(정상으로도 문제로도 단정하지 않는다) ·
- * absent_all_silent 최근에 로그가 없고 "전체" 무소식 감시가 지금 발화 중이다(서비스마다의 대상이 아니어도 조용함으로 가리지 않는다) */
-export type LogState = "recent" | "absent" | "absent_all_silent" | "quiet" | "quiet_target_unknown" | "not_sending" | "active_slot" | "unknown";
+ * absent_all_silent 최근에 로그가 없고 "전체" 무소식 감시가 지금 발화 중이다(서비스마다의 대상이 아니어도 조용함으로 가리지 않는다) ·
+ * rare_quiet 드물게 보내는 앱(경고 이상만 · 실패할 때만 — LOG_SENDING_CONTAINERS 의 sendsOnly)이 최근에 보내지 않았다 — 보낼 일이 없었는지 보내는 길이 끊겼는지는 가르지 못한다
+ * (규칙을 받았고 · 그 서비스가 무소식 감시의 대상이 아니고 · "전체" 무소식 감시가 지금 발화 아님으로 판정됐거나 설정되지 않았을 때만 —
+ * 규칙을 받지 못했으면 quiet_target_unknown · 전체 발화 중이면 absent_all_silent · 전체 감시의 판정이 없거나 보류면 평소 보내는 앱과 같은 quiet) */
+export type LogState = "recent" | "absent" | "absent_all_silent" | "quiet" | "quiet_target_unknown" | "rare_quiet" | "not_sending" | "active_slot" | "unknown";
 /** behind 그 서버의 통신 수집이 밀렸거나 읽은 적이 없다(화면 모델의 behind) — 지금 읽고 있는지 모른다 */
 export type TrafficState = "read" | "unreadable" | "not_target" | "behind" | "unknown";
-export type HealthRelation = "direct" | "indirect" | "none" | "active_slot";
+/** direct 직접 · component 구성 요소로 직접(그 감시가 이 컨테이너의 상태를 실제로 확인한다) · indirect 간접(그 감시가 거쳐 가기만 한다 — nginx) ·
+ * edge_watchdog 엣지 감시자만 본다(알림 서버의 감시 목록에 없는 감시 — 상태를 받지 않는다) · none 없음 · active_slot 쉬는 자리(활성 자리만 감시) */
+export type HealthRelation = "direct" | "component" | "indirect" | "edge_watchdog" | "none" | "active_slot";
 /** up 모두 정상 · down 하나라도 장애 · unknown 확인 전(알림 서버의 UNKNOWN) · not_listed 걸린 감시 가운데 받은 목록에 없는 것이 있음 ·
- * not_received 감시 목록을 받지 못함 · null 걸린 감시 없음 */
+ * not_received 감시 목록을 받지 못함(걸린 감시가 없어도 판으로 더하는 감시가 볼 수 있는 컨테이너는 이것 — 그 감시가 있는지 모른다) · null 걸린 감시 없음 */
 export type HealthStatus = "up" | "down" | "unknown" | "not_listed" | "not_received" | null;
 
 export interface LinkedMonitor {
   name: string;
-  relation: "direct" | "indirect";
+  relation: "direct" | "component" | "indirect";
   /** 알림 서버가 준 지금의 상태 — 목록을 받지 못했거나 받은 목록에 이 감시가 없으면 null */
   monitor: WatchMonitorView | null;
   /** 목록은 받았는데 이 감시가 없다 — 상태를 확인하지 못했다 */
   notListed: boolean;
+  /** 감시의 장애 까닭에 실리는 이 컨테이너의 구성 요소 이름(구성 요소로 직접 · 표의 component) — 없으면 null */
+  component: string | null;
+  /** 감시의 장애 까닭에서 읽은 이 구성 요소의 상태(까닭에 이름이 있으면 DOWN · 없으면 UP) — 읽지 못했으면 null(감시의 상태를 따른다) */
+  componentStatus: MonitorState | null;
 }
 
 export interface ContainerWatch {
@@ -137,10 +190,12 @@ export interface ContainerWatch {
   server: string;
   name: string;
   resource: { state: ResourceState; restartsFiring: boolean | null };
-  log: { state: LogState; service: string | null; silentLine: LogSilentServiceLine | null; lastHourAt: string | null };
+  /** sendsOnly — 드물게 보내는 앱이 보내는 줄(표의 sendsOnly) · 아니면 null */
+  log: { state: LogState; service: string | null; sendsOnly: string | null; silentLine: LogSilentServiceLine | null; lastHourAt: string | null };
   traffic: { state: TrafficState };
-  health: { relation: HealthRelation; status: HealthStatus; monitors: LinkedMonitor[] };
-  /** 어느 갈래에서도 감시되지 않는다(자원 지표뿐) — 로그를 보내지 않고 · 통신을 읽는 대상이 아니고 · 걸린 헬스 감시가 없다(감시 목록을 받았을 때만 가른다) */
+  /** edgeWatched — 엣지 감시자가 본다(EDGE_WATCHED_CONTAINERS · 상태는 받지 않는다) */
+  health: { relation: HealthRelation; status: HealthStatus; monitors: LinkedMonitor[]; edgeWatched: boolean };
+  /** 어느 갈래에서도 감시되지 않는다(자원 지표뿐) — 로그를 보내지 않고 · 통신을 읽는 대상이 아니고 · 걸린 헬스 감시가 없고 · 엣지 감시자도 보지 않는다(감시 목록을 받았을 때만 가른다) */
   onlyResource: boolean;
   facets: WatchFacet[];
 }
@@ -186,11 +241,25 @@ export function formatWatchDuration(milliseconds: number): string {
   return formatDuration(milliseconds);
 }
 
+/** 구성 요소의 상태 — 감시가 장애이고 까닭이 구성 요소의 이름을 싣는 꼴이며 실린 이름이 모두 그 감시의 구성 요소일 때만(이 구성 요소의 이름이 있으면 DOWN · 없으면 UP).
+ * 그 밖(정상 · 확인 전 · 앱이 답하지 않음 · 본문이 깨짐 · 모르는 이름)은 null — 감시의 상태를 따른다. */
+function componentStatusOf(component: string | null, known: readonly WatchComponentTarget[], monitor: WatchMonitorView | null): MonitorState | null {
+  if (component === null || monitor === null || monitor.status !== "DOWN") return null;
+  const match = COMPONENTS_DOWN_REASON.exec(monitor.reason);
+  if (match === null) return null;
+  const named = match[1].split(", ");
+  if (!named.every((name) => known.some((target) => target.component === name))) return null;
+  return named.includes(component) ? "DOWN" : "UP";
+}
+
 function isFresh(at: string | null, referenceAt: number, window: number): boolean {
   if (at === null) return false;
   const time = Date.parse(at);
   return !Number.isNaN(time) && referenceAt - time <= window && time - referenceAt <= FUTURE_TOLERANCE_MILLISECONDS;
 }
+
+const RELATION_TEXTS: Readonly<Record<LinkedMonitor["relation"], string>> = { direct: "직접", component: "구성 요소로 직접", indirect: "간접" };
+const RELATION_WEIGHT: Readonly<Record<LinkedMonitor["relation"], number>> = { indirect: 0, component: 1, direct: 2 };
 
 /** 칩의 표시 넷의 글자 · 결 · 글. */
 function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
@@ -204,6 +273,7 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
     absent_all_silent: { glyph: "✕", tone: "problem", text: "로그를 보내는 대상인데 안 들어옴 · 전체 무소식 감시 발화 중" },
     quiet: { glyph: "조", tone: "neutral", text: "로그 최근 2시간에 없음 · 무소식 감시 대상 아님" },
     quiet_target_unknown: { glyph: "?", tone: "unknown", text: "로그 최근 2시간에 없음 · 무소식 감시의 대상인지 받지 못함" },
+    rare_quiet: { glyph: "드", tone: "neutral", text: "로그 드물게 보냄 · 최근 2시간에 없음(실패 · 경고 때만 보낸다 — 보내는 길이 끊긴 것과 가르지 못함)" },
     not_sending: { glyph: "–", tone: "neutral", text: "로그를 보내지 않는 컨테이너" },
     active_slot: { glyph: "활", tone: "neutral", text: "로그는 활성 자리가 보냄" },
     unknown: { glyph: "?", tone: "unknown", text: "로그 받지 못함" },
@@ -216,14 +286,17 @@ function facetsOf(watch: Omit<ContainerWatch, "facets">): WatchFacet[] {
     unknown: { glyph: "?", tone: "unknown", text: "통신 수집 상태 받지 못함" },
   };
   const { relation, status } = watch.health;
-  const relationText = relation === "direct" ? "직접" : relation === "indirect" ? "간접" : "";
-  const health: Omit<WatchFacet, "facet"> = relation === "none" ? { glyph: "–", tone: "neutral", text: "헬스 감시 없음" }
+  const relationText = relation === "direct" || relation === "component" || relation === "indirect" ? RELATION_TEXTS[relation] : "";
+  // 엣지 감시자: 상태를 받지 않는다 — 정상(ok)도 받지 못함(?)도 아닌 중립의 결 · 다른 갈래와 겹치지 않는 글자
+  const health: Omit<WatchFacet, "facet"> = relation === "none" && status === "not_received" ? { glyph: "?", tone: "unknown", text: "헬스 감시 있는지 모름 · 감시 목록 받지 못함" }
+    : relation === "none" ? { glyph: "–", tone: "neutral", text: "헬스 감시 없음" }
+    : relation === "edge_watchdog" ? { glyph: "엣", tone: "neutral", text: "헬스 감시 엣지 감시자만 · 상태는 받지 않음" }
     : relation === "active_slot" ? { glyph: "활", tone: "neutral", text: "헬스 감시 활성 자리만 감시" }
       : status === "not_received" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 상태 받지 못함` }
         : status === "down" ? { glyph: "✕", tone: "problem", text: `헬스 감시 ${relationText} · 장애` }
           : status === "not_listed" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 상태 받지 못함(감시 목록에 없음)` }
           : status === "unknown" ? { glyph: "?", tone: "unknown", text: `헬스 감시 ${relationText} · 확인 전` }
-            : { glyph: relation === "direct" ? "직" : "간", tone: "ok", text: `헬스 감시 ${relationText} · 정상` };
+            : { glyph: relation === "direct" ? "직" : relation === "component" ? "구" : "간", tone: "ok", text: `헬스 감시 ${relationText} · 정상` };
   return [resource, { facet: "log", ...logTexts[watch.log.state] }, { facet: "traffic", ...trafficTexts[watch.traffic.state] }, { facet: "health", ...health }];
 }
 
@@ -235,6 +308,8 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
   const firing = view.containers.ok ? view.containers.firing : null;
   const logJudgedNow = rules.ok ? rules.value.logSilent.judging && isFresh(rules.value.logSilent.lastJudgedAt, reference, LOG_JUDGED_FRESH_MILLISECONDS) : null;
   const logAllSilentFiring = rules.ok && logJudgedNow === true && rules.value.logSilent.all?.firing === true ? rules.value.logSilent.all : null;
+  // 전체 무소식 감시가 지금 발화 아님을 안다 — 설정되지 않았거나(구성) · 판정이 지금의 사실이고 발화 아님. 판정한 적 없음 · 보류면 모른다
+  const logAllSilentKnownQuiet = rules.ok && (rules.value.logSilent.all === null || (logJudgedNow === true && rules.value.logSilent.all.firing === false));
   const monitorByName = monitors.ok ? new Map(monitors.value.map((monitor) => [monitor.name, monitor])) : null;
   const matchedMonitors = new Set<string>();
   const containers = new Map<string, ContainerWatch>();
@@ -253,6 +328,7 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
         // 로그
         const sender = LOG_SENDING_CONTAINERS.find((entry) => targetMatches(entry.target, name, server, serverOf));
         const service = sender === undefined ? null : sender.service ?? server;
+        const sendsOnly = sender?.sendsOnly ?? null;
         const silentLine = rules.ok && service !== null ? rules.value.logSilent.services.find((line) => line.service === service && line.server === server) ?? null : null;
         const hourLine = logHours.ok && service !== null ? logHours.value.services.find((line) => line.service === service) ?? null : null;
         // 무소식 감시의 대상이 아닌 서비스 — 규칙을 받았고 그 서비스의 줄이 어느 서버에도 없다("전체" 감시는 서비스마다의 대상으로 치지 않는다)
@@ -264,8 +340,10 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
         else if (silentLine !== null) logState = isFresh(silentLine.lastReceivedAt, reference, LOG_RECENT_MILLISECONDS) ? "recent" : "absent";
         else if (logHours.ok) {
           // 시간대는 시작 시각으로 잰다(지금의 시간대는 끝이 원래 미래다) — 끝이 창 안 = 시작이 창 + 1시간 안
+          // 드물게 보냄은 규칙을 받았고 · 무소식 감시의 대상이 아니고 · 전체 무소식 감시가 발화 아님을 알 때만(통로가 막혔거나 그것을 모르면 평소 보내는 앱과 같은 갈래)
           logState = hourLine !== null && isFresh(hourLine.lastHourAt, reference, LOG_RECENT_MILLISECONDS + 3_600_000) ? "recent"
-            : !rules.ok ? "quiet_target_unknown" : !notSilentTarget ? "absent" : logAllSilentFiring !== null ? "absent_all_silent" : "quiet";
+            : !rules.ok ? "quiet_target_unknown" : !notSilentTarget ? "absent" : logAllSilentFiring !== null ? "absent_all_silent"
+              : sendsOnly !== null && logAllSilentKnownQuiet ? "rare_quiet" : "quiet";
         } else logState = "unknown";
         // 통신
         const collector = view.servers.find((candidate) => candidate.server === server);
@@ -273,26 +351,45 @@ export function buildTrafficWatchCoverage(map: TrafficServerMap, view: TrafficMa
           : collector === undefined ? "unknown" : collector.behind ? "behind" : "read";
         // 헬스 감시
         const links: LinkedMonitor[] = [];
+        // 판으로 더하는 감시가 이 컨테이너를 볼 수 있는데 감시 목록을 받지 못해 그 감시가 있는지 모른다
+        let listedUnknown = false;
         for (const [monitorName, entry] of Object.entries(HEALTH_MONITOR_CONTAINERS)) {
-          const relation = entry.direct.some((target) => targetMatches(target, name, server, serverOf)) ? "direct"
-            : entry.indirect.some((target) => targetMatches(target, name, server, serverOf)) ? "indirect" : null;
-          if (relation === null) continue;
-          matchedMonitors.add(monitorName);
+          const components = entry.components ?? [];
+          const componentTarget = components.find((target) => targetMatches(target, name, server, serverOf));
+          const linkRelation = entry.direct.some((target) => targetMatches(target, name, server, serverOf)) ? "direct"
+            : componentTarget !== undefined ? "component"
+              : entry.indirect.some((target) => targetMatches(target, name, server, serverOf)) ? "indirect" : null;
+          if (linkRelation === null) continue;
           const monitor = monitorByName?.get(monitorName) ?? null;
-          links.push({ name: monitorName, relation, monitor, notListed: monitorByName !== null && monitor === null });
+          // 판으로 더하는 감시 — 받은 목록에 그 이름이 있을 때만 잇는다(목록에 없거나 목록을 받지 못했으면 있는지 모르므로 감시가 있다고 보이지 않는다)
+          if (entry.linkOnlyWhenListed === true && monitor === null) {
+            if (monitorByName === null) listedUnknown = true;
+            continue;
+          }
+          matchedMonitors.add(monitorName);
+          const component = linkRelation === "component" ? componentTarget!.component : null;
+          links.push({
+            name: monitorName, relation: linkRelation, monitor, notListed: monitorByName !== null && monitor === null,
+            component, componentStatus: componentStatusOf(component, components, monitor),
+          });
         }
-        const relation: HealthRelation = links.length === 0 ? "none" : idle ? "active_slot" : links.some((link) => link.relation === "direct") ? "direct" : "indirect";
-        const worst = links.reduce<WatchMonitorView["status"] | null>((current, link) => (link.monitor === null ? current
-          : current === null || STATUS_WEIGHT[link.monitor.status] > STATUS_WEIGHT[current] ? link.monitor.status : current), null);
+        const edgeWatched = EDGE_WATCHED_CONTAINERS.some((target) => targetMatches(target, name, server, serverOf));
+        const strongest = links.reduce<LinkedMonitor["relation"] | null>((current, link) => (current === null || RELATION_WEIGHT[link.relation] > RELATION_WEIGHT[current] ? link.relation : current), null);
+        const relation: HealthRelation = links.length === 0 && !edgeWatched ? "none" : idle ? "active_slot" : strongest ?? "edge_watchdog";
+        // 구성 요소마다의 상태를 읽었으면 그 상태 · 아니면 감시의 상태
+        const worst = links.reduce<WatchMonitorView["status"] | null>((current, link) => {
+          const linkStatus = link.monitor === null ? null : link.componentStatus ?? link.monitor.status;
+          return linkStatus === null ? current : current === null || STATUS_WEIGHT[linkStatus] > STATUS_WEIGHT[current] ? linkStatus : current;
+        }, null);
         // 장애가 먼저 · 그다음 목록에 없음(받지 못함) · 확인 전 · 모두 정상일 때만 정상
-        const status: HealthStatus = links.length === 0 ? null : monitorByName === null ? "not_received" : worst === "DOWN" ? "down"
+        const status: HealthStatus = links.length === 0 ? (listedUnknown ? "not_received" : null) : monitorByName === null ? "not_received" : worst === "DOWN" ? "down"
           : links.some((link) => link.notListed) ? "not_listed" : worst === "UNKNOWN" ? "unknown" : "up";
         const watch = {
           key: containerWatchKey(server, name), server, name, resource,
-          log: { state: logState, service, silentLine, lastHourAt: hourLine?.lastHourAt ?? null },
+          log: { state: logState, service, sendsOnly, silentLine, lastHourAt: hourLine?.lastHourAt ?? null },
           traffic: { state: trafficState },
-          health: { relation, status, monitors: links },
-          onlyResource: service === null && trafficState === "not_target" && links.length === 0 && monitorByName !== null,
+          health: { relation, status, monitors: links, edgeWatched },
+          onlyResource: service === null && trafficState === "not_target" && links.length === 0 && !edgeWatched && monitorByName !== null,
         };
         containers.set(watch.key, { ...watch, facets: facetsOf(watch) });
       }
@@ -403,6 +500,13 @@ function logRows(view: TrafficMapView, watch: ContainerWatch, coverage: TrafficW
   const { log } = watch;
   if (log.service === null) return [{ label: "보냄", value: "로그를 보내지 않는 컨테이너(관측 서버로 보내는 앱이 아니다)", tone: "neutral" }];
   const rows: WatchDetailRow[] = [{ label: "서비스 이름", value: log.service }];
+  if (log.sendsOnly !== null) {
+    rows.push({
+      label: "보내는 줄",
+      value: `${log.sendsOnly} — 드물게 보낸다${log.state === "rare_quiet" ? "(최근에 줄이 없는 것이 보낼 일이 없어서인지 보내는 길이 끊겨서인지 이 화면은 가르지 못한다)" : ""}`,
+      tone: "neutral",
+    });
+  }
   if (log.state === "active_slot") rows.push({ label: "이 자리", value: "쉬는 자리 — 로그는 활성 자리가 보낸다", tone: "neutral" });
   const exact = log.silentLine?.lastReceivedAt;
   rows.push({
@@ -410,7 +514,8 @@ function logRows(view: TrafficMapView, watch: ContainerWatch, coverage: TrafficW
     value: log.silentLine !== null ? (exact === null ? "보관 중인 로그(30일)에 없음" : timeText(exact ?? null))
       : !logHours.ok ? notReceivedText(logHours)
         : log.lastHourAt === null ? "최근 24시간 동안 없음" : `${timeText(log.lastHourAt)} 시간대(시 단위 통계)`,
-    tone: log.state === "absent" || log.state === "absent_all_silent" ? "problem" : log.state === "unknown" || log.state === "quiet_target_unknown" ? "unknown" : log.state === "quiet" ? "neutral" : undefined,
+    tone: log.state === "absent" || log.state === "absent_all_silent" ? "problem" : log.state === "unknown" || log.state === "quiet_target_unknown" ? "unknown"
+      : log.state === "quiet" || log.state === "rare_quiet" ? "neutral" : undefined,
   });
   if (!rules.ok) {
     rows.push({ label: "무소식 감시", value: notReceivedText(rules), tone: "unknown" });
@@ -447,21 +552,55 @@ function healthRows(view: TrafficMapView, watch: ContainerWatch): WatchDetailRow
   const rows: WatchDetailRow[] = [];
   if (!monitors.ok) rows.push({ label: "감시 목록", value: notReceivedText(monitors), tone: "unknown" });
   if (health.relation === "active_slot") rows.push({ label: "이 자리", value: "쉬는 자리 — 감시는 활성 자리만 본다(nginx 가 보내는 자리)", tone: "neutral" });
-  if (health.monitors.length === 0) {
-    rows.push({ label: "걸린 감시", value: monitors.ok ? "없음 — 이 컨테이너를 보는 헬스 감시가 없다" : "표에 없음", tone: "neutral" });
+  if (health.monitors.length === 0 && !health.edgeWatched) {
+    // 판으로 더하는 감시는 목록에 이름이 있을 때만 잇는다 — 목록을 받지 못했으면 그 감시가 있는지 모른다
+    rows.push(monitors.ok ? { label: "걸린 감시", value: "없음 — 이 컨테이너를 보는 헬스 감시가 없다", tone: "neutral" }
+      : health.status === "not_received" ? { label: "걸린 감시", value: "모름 — 판으로 더하는 감시가 이 컨테이너를 볼 수 있는데 감시 목록을 받지 못해 있는지 알 수 없다", tone: "unknown" }
+        : { label: "걸린 감시", value: "표에 없음", tone: "neutral" });
     return rows;
   }
-  return [...rows, ...health.monitors.map(monitorRow)];
+  return [
+    ...rows, ...health.monitors.map(monitorRow), ...(health.edgeWatched ? [EDGE_WATCHDOG_ROW] : []),
+    ...health.monitors.filter((link) => link.relation === "component").map(componentLimitRow),
+  ];
 }
 
-/** 걸린 감시 한 줄 — 이름 · 직접/간접 · 상태 · 언제부터 · 까닭(가린 글자). */
+/** 엣지 감시자의 줄 — 상태를 받지 않는다(정상으로도 장애로도 적지 않는다). */
+const EDGE_WATCHDOG_ROW: WatchDetailRow = {
+  label: "엣지 감시자",
+  value: "엣지 서버의 감시자가 1분마다 front 를 거쳐 알림 서버의 /health 를 보고, 안 보이면 엣지에서 바로 알린다 — 알림 서버의 감시 목록에 없는 감시라 이 화면은 그 상태를 받지 않는다",
+  tone: "neutral",
+};
+
+/** 구성 요소로 보는 감시의 한계 한 줄 — 그 감시의 앱이 죽으면 이 컨테이너도 함께 보이지 않는다. */
+function componentLimitRow(link: LinkedMonitor): WatchDetailRow {
+  const app = HEALTH_MONITOR_CONTAINERS[link.name]?.direct.map((target) => ("slots" in target ? target.slots : target.container)).join(" · ") || link.name;
+  return {
+    label: `한계(${link.name})`,
+    value: `${app} 이 죽으면 ${link.name} 감시는 이 컨테이너를 함께 확인하지 못한다 — 그때 이 감시의 장애는 이 컨테이너의 장애가 아닐 수 있다`,
+    tone: "neutral",
+  };
+}
+
+function monitorStatusText(status: MonitorState): string {
+  return status === "UP" ? "정상" : status === "DOWN" ? "장애" : "확인 전";
+}
+
+/** 걸린 감시 한 줄 — 이름 · 직접/구성 요소로 직접/간접 · 상태 · 언제부터 · (구성 요소로 직접이고 감시가 정상이 아니면) 그 상태의 근거 · 까닭(가린 글자). */
 function monitorRow(link: LinkedMonitor): WatchDetailRow {
-  const relation = link.relation === "direct" ? "직접" : "간접";
+  const relation = RELATION_TEXTS[link.relation];
   if (link.monitor === null) return { label: link.name, value: `${relation} · 상태 ${NOT_RECEIVED}${link.notListed ? " — 감시 목록에 없음" : ""}`, tone: "unknown" };
   const { status, downSince, reason } = link.monitor;
-  const statusText = status === "UP" ? "정상" : status === "DOWN" ? "장애" : "확인 전";
-  const parts = [relation, statusText, ...(downSince !== null ? [`${timeText(downSince)}부터`] : []), ...(reason.length > 0 ? [`까닭: ${reason}`] : [])];
-  return { label: link.name, value: parts.join(" · "), tone: status === "UP" ? "ok" : status === "DOWN" ? "problem" : "unknown" };
+  const shown = link.componentStatus ?? status;
+  const basis = link.relation !== "component" || status === "UP" ? []
+    : link.componentStatus !== null ? [`근거: 감시의 까닭에 이 구성 요소(${link.component})의 이름이 ${link.componentStatus === "DOWN" ? "있음" : "없음"} · 감시는 ${monitorStatusText(status)}`]
+      : ["근거: 감시 전체의 상태(까닭에서 구성 요소마다 가르지 못함)"];
+  const parts = [
+    // 구성 요소로 보는 줄의 시각은 감시가 장애가 된 때다(그 구성 요소가 끊긴 때가 아니다)
+    relation, monitorStatusText(shown),
+    ...(downSince !== null && shown !== "UP" ? [link.relation === "component" ? `감시가 장애가 된 때 ${timeText(downSince)}` : `${timeText(downSince)}부터`] : []), ...basis, ...(reason.length > 0 ? [`까닭: ${reason}`] : []),
+  ];
+  return { label: link.name, value: parts.join(" · "), tone: shown === "UP" ? "ok" : shown === "DOWN" ? "problem" : "unknown" };
 }
 
 function dependencyRows(watch: ContainerWatch, dependencies: readonly DependencyLine[] | null, server: string): WatchDetailRow[] {
@@ -533,12 +672,13 @@ export function containerWatchDetails(input: {
 export function groupWatchDetails(input: { view: TrafficMapView; box: ServerBox; group: ServiceGroup; coverage: TrafficWatchCoverage }): WatchDetails {
   const { view, box, group, coverage } = input;
   const watches = (group.containers ?? []).map((chip) => coverage.containers.get(containerWatchKey(box.server, chip.name))).filter((watch) => watch !== undefined);
-  // 묶음의 컨테이너들에 걸린 감시를 합친다 — 같은 감시는 한 줄(묶음의 어느 컨테이너에든 직접이면 직접)
+  // 묶음의 컨테이너들에 걸린 감시를 합친다 — 같은 감시는 한 줄(직접 > 구성 요소로 직접 > 간접 · 상태는 감시의 것 — 구성 요소마다의 상태는 칩의 자세히 보기에)
   const links = new Map<string, LinkedMonitor>();
   for (const watch of watches) for (const link of watch.health.monitors) {
     const known = links.get(link.name);
-    if (known === undefined || (known.relation === "indirect" && link.relation === "direct")) links.set(link.name, link);
+    if (known === undefined || RELATION_WEIGHT[link.relation] > RELATION_WEIGHT[known.relation]) links.set(link.name, { ...link, component: null, componentStatus: null });
   }
+  const edgeWatched = watches.some((watch) => watch.health.edgeWatched);
   const service = watches.find((watch) => watch.log.service !== null)?.log.service ?? null;
   return {
     title: `${group.service ?? "그 밖"} · ${box.label}`,
@@ -553,8 +693,11 @@ export function groupWatchDetails(input: { view: TrafficMapView; box: ServerBox;
       },
       {
         title: "헬스 감시",
-        rows: !view.watch.monitors.ok ? [{ label: "감시 목록", value: notReceivedText(view.watch.monitors), tone: "unknown" }]
-          : links.size === 0 ? [{ label: "걸린 감시", value: "없음", tone: "neutral" }] : [...links.values()].map(monitorRow),
+        rows: [
+          ...(!view.watch.monitors.ok ? [{ label: "감시 목록", value: notReceivedText(view.watch.monitors), tone: "unknown" as const }]
+            : links.size === 0 && !edgeWatched ? [{ label: "걸린 감시", value: "없음", tone: "neutral" as const }] : [...links.values()].map(monitorRow)),
+          ...(edgeWatched ? [EDGE_WATCHDOG_ROW] : []),
+        ],
       },
     ],
     links: [

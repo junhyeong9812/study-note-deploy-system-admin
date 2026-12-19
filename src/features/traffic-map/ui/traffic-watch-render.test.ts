@@ -140,12 +140,12 @@ describe("칩에 감시의 갈래를 표시한다", () => {
     // 자원 · 로그 · 통신 · 헬스의 차례로 글자 하나씩
     expect(glyphs("backend-app-blue", "ci-agent-158")).toBe("✓✓–직");
     expect(glyphs("backend-app-green", "ci-agent-158")).toBe("✓활–활");
-    expect(glyphs("backend-es", "ci-agent-158")).toBe("✓––간");
+    expect(glyphs("backend-es", "ci-agent-158")).toBe("✓––구");
     expect(glyphs("backend-nginx", "ci-agent-158")).toBe("✓–✓간");
     expect(glyphs("llm-nginx", "ci-agent-164")).toBe("✓–✕간");
     expect(glyphs("ci-cd-agent", "ci-agent-164")).toBe("✓✓✕직");
     expect(glyphs("alert-nginx", "ci-agent-9")).toBe("✓–✓–");
-    expect(glyphs("backend-redis-aof-rewrite", "ci-agent-158")).toBe("✓|자원뿐");
+    expect(glyphs("backend-redis-aof-rewrite", "ci-agent-158")).toBe("✓드––");
     // 칸의 결(색의 이름)이 아니라 글자로 갈린다 — 같은 결의 칸도 글자가 다르다
     const backend = marksOf(svg, "backend-app-blue", "ci-agent-158").facets;
     expect(backend.resource[1]).toBe(backend.health[1]);
@@ -197,12 +197,12 @@ describe("표에 없는 감시는 따로 보인다", () => {
 });
 
 describe("자원 지표만 있는 컨테이너를 표시한다", () => {
-  it("자원 지표만 있는 컨테이너를 표시한다 - 렌더: 칩 셋만 자원뿐 · 헬스 감시 목록을 받지 못하면 하나도 없다", async () => {
+  it("자원 지표만 있는 컨테이너를 표시한다 - 렌더: 운영에서는 자원뿐인 칩이 없다 · 헬스 감시 목록을 받지 못해도 없다", async () => {
     const onlyResource = (svg: string) => [...svg.matchAll(/<g [^>]*data-container="([^"]+)"[^>]*data-watch-only-resource="true"[^>]*>/g)].map((match) => match[1]).sort();
     const svg = svgOf(await render(await productionWatchView()));
-    expect(onlyResource(svg)).toEqual(["alert-app-blue", "alert-app-green", "backend-redis-aof-rewrite"]);
-    expect(svg.match(/>자원뿐</g) ?? []).toHaveLength(3);
-    expect(openingTag(svg, 'data-watch-key="chip:ci-agent-9/alert-app-green"')["aria-label"]).toContain("감시 빈틈(자원 지표뿐)");
+    expect(onlyResource(svg)).toEqual([]);
+    expect(svg.match(/>자원뿐</g) ?? []).toHaveLength(0);
+    expect(openingTag(svg, 'data-watch-key="chip:ci-agent-9/alert-app-green"')["aria-label"]).not.toContain("감시 빈틈(자원 지표뿐)");
     const failed = svgOf(await render(await productionWatchView({ monitors: () => jsonBody({ success: false, error: { code: "unavailable" } }, 503) })));
     expect(onlyResource(failed)).toEqual([]);
     expect(failed).not.toContain(">자원뿐<");
@@ -245,15 +245,15 @@ describe("누르면 그 컨테이너의 감시를 자세히 보인다", () => {
     expect(openingTag(svgOf(closed), 'data-watch-key="chip:ci-agent-158/backend-app-blue"')["aria-expanded"]).toBe("false");
   });
 
-  it("누르면 그 컨테이너의 감시를 자세히 보인다 - 묶음을 누른 경우 · 간접뿐인 컨테이너 · 빈틈인 컨테이너의 패널", async () => {
+  it("누르면 그 컨테이너의 감시를 자세히 보인다 - 묶음을 누른 경우 · 구성 요소로 보는 컨테이너 · 헬스 감시가 없는 컨테이너의 패널", async () => {
     const view = await productionWatchView();
     const group = elementFragment(await render(view, { kind: "group", server: "ci-agent-158", groupKey: "ci-agent-158/backend" }), "data-watch-panel");
     expect(textOf(group)).toMatch(/^backend · 서버 158/);
     expect(textOf(group)).toContain("backend-redis-aof-rewrite");
     const postgres = elementFragment(await render(view, { kind: "chip", server: "ci-agent-158", name: "backend-postgres" }), "data-watch-panel");
-    expect(textOf(postgres)).toContain("backend-deps 간접 · 정상");
+    expect(textOf(postgres)).toContain("backend-deps 구성 요소로 직접 · 정상");
     const gap = elementFragment(await render(view, { kind: "chip", server: "ci-agent-158", name: "backend-redis-aof-rewrite" }), "data-watch-panel");
-    expect(textOf(gap)).toContain("감시 빈틈");
+    expect(textOf(gap)).not.toContain("감시 빈틈");
     expect(textOf(gap)).toContain("이 컨테이너를 보는 헬스 감시가 없다");
   });
 
