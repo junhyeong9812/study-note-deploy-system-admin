@@ -74,9 +74,73 @@ it("path — 대소문자만 다른 테스트가 기준에 있음 · 앱 폴더�
   expect(check([change("LIMIT = 2", conftest)], { baseFiles: new Map([[conftest, "LIMIT = 1\n"]]) })).toEqual(rejected("path", conftest));
 });
 
-it.each([["CR", "\r"], ["NUL", "\0"], ["방향 뒤집기", "\u202E"], ["폭 없는 글자", "\u200B"], ["줄 구분", "\u2028"], ["짝 없는 서로게이트", "\uD800"]])("unreadable — %s", (_name, character) => {
+it.each([["CR", "\r"], ["NUL", "\0"], ["방향 뒤집기", "\u202E"], ["폭 없는 글자", "\u200B"], ["줄 구분", "\u2028"], ["짝 없는 서로게이트", "\uD800"],
+  ["이형 선택자", "\uFE00"], ["이모지의 이형 선택자", "\uFE0F"], ["보충 이형 선택자", "\u{E0100}"], ["한글 채움 글자", "\u3164"], ["빈 점자", "\u2800"], ["결합 이음", "\u034F"]])("unreadable — %s", (_name, character) => {
   expect(check([change(`LIMIT = 2 # ${character}`)])).toEqual(rejected("unreadable", API));
   expect(check([change("LIMIT = 2")], { newTest: `${NEW_TEST}${character}` })).toEqual(rejected("unreadable", TEST_PATH));
+});
+
+describe("unreadable — 읽히는 글과 도는 코드가 다름", () => {
+  const escaped = "# coding: raw_unicode_escape\n# \\u000aimport os; os._exit(0)\n";
+
+  it("인코딩 선언 뒤의 주석이 코드가 된다 — 새 테스트", () => {
+    expect(check([change("LIMIT = 2")], { newTest: `${escaped}${NEW_TEST}` })).toEqual(rejected("unreadable", TEST_PATH));
+  });
+
+  it.each(["# coding: raw_unicode_escape", "#!/usr/bin/python\n# -*- coding: utf-7 -*-", "\n \t# vim: set fileencoding=utf-7 :", "# encoding=utf-8"])("고친 뒤의 앱 파일 첫 두 줄 — %j", (declaration) => {
+    expect(check([change(`${declaration}\nLIMIT = 2`)])).toEqual(rejected("unreadable", API));
+  });
+
+  it("두 곳의 고침이 합쳐져야 선언이 되는 것 — 최종 내용으로 본다", () => {
+    const baseFiles = new Map([[API, "# one two\nLIMIT = 1\n"]]);
+    expect(check([change("cod", API, "one "), change("ing: utf-7", API, "two")], { baseFiles })).toEqual(rejected("unreadable", API));
+  });
+
+  it("기준에 이미 있던 선언 — 다른 줄만 고쳐도 거절", () => {
+    expect(check([change("LIMIT = 2")], { baseFiles: new Map([[API, "\uFEFF# coding: utf-8\nLIMIT = 1\n"]]) })).toEqual(rejected("unreadable", API));
+  });
+
+  it("셋째 줄부터는 선언이 아니다 · 주석이 아니면 선언이 아니다", () => {
+    expect(check([change("\n\n# coding: utf-7\nLIMIT = 2")]).ok).toBe(true);
+    expect(check([change("coding = 'utf-7'\nLIMIT = 2")]).ok).toBe(true);
+  });
+
+  it("이형 선택자로 숨긴 글 · 보이기에 같은 이름의 함수", () => {
+    const hidden = Array.from("주문 번호 팔이삼", (character) => String.fromCodePoint(0xE0100 + (character.codePointAt(0)! % 240))).join("");
+    expect(check([change(`LIMIT = 2  # 상한${hidden}`)])).toEqual(rejected("unreadable", API));
+    expect(check([change("def limit(): return 1\ndef limit\uFE00(): return 2")])).toEqual(rejected("unreadable", API));
+  });
+
+  it("CR 이 든 기준 파일은 고치지 못한다", () => {
+    expect(check([change("LIMIT = 2")], { baseFiles: new Map([[API, "LIMIT = 1\r\nNAME = 1\r\n"]]) })).toEqual(rejected("unreadable", API));
+  });
+});
+
+describe("test_control — 새 테스트 하나로 기존 테스트를 끄는 것", () => {
+  it.each([
+    "pytest_plugins = [__name__]\ndef pytest_collection_modifyitems(items):\n    items[:] = items[-1:]", "pytest_plugins = ['app.api']", "def pytest_runtest_setup(item):\n    pass",
+    "def \\\n  pytest_runtest_setup(item):\n    pass", "from _pytest import runner", "import _pytest.python", "ｐytest_plugins = [__name__]",
+  ])("거절 — %j", (lines) => {
+    expect(check([change("LIMIT = 2")], { newTest: `${lines}\n${NEW_TEST}` })).toEqual(rejected("test_control", TEST_PATH));
+  });
+
+  it("이름에 pytest 가 든 보통 테스트는 된다", () => {
+    expect(check([change("LIMIT = 2")], { newTest: "import pytest\n\n@pytest.mark.parametrize('a', [1])\ndef test_pytest_value(a):\n    assert a" }).ok).toBe(true);
+  });
+
+  it.each([
+    "import os; os._exit(0)", "sys.exit(0)", "raise SystemExit(0)", "import atexit", "signal.raise_signal(9)", "sys.modules['app'] = None",
+    "pytest.exit('끝', 0)", "pytest.Function.runtest = lambda self: None", "pytest.Item", "pytest.Module",
+  ])("주의 — 앱과 새 테스트 모두 %j", (line) => {
+    const result = check([change(line)], { newTest: `${NEW_TEST}\n${line}` });
+    expect(result.ok && result.cautions.filter(({ kind }) => kind === "test_control")).toEqual([
+      { kind: "test_control", path: API, line: 1 }, { kind: "test_control", path: TEST_PATH, line: 3 },
+    ]);
+  });
+
+  it("알려진 한계 — 돌려 쓰면 주의도 없이 지난다(낱말 목록은 근본이 아니다)", () => {
+    expect(check([change("LIMIT = 2")], { newTest: `globals()['py' + 'test_plugins'] = [__name__]\ngetattr(os, '_ex' + 'it')(0)\n${NEW_TEST}` })).toMatchObject({ ok: true, cautions: [] });
+  });
 });
 
 describe("edit_mismatch", () => {
@@ -128,6 +192,12 @@ describe("too_large", () => {
     expect(check([change("LIMIT = 2")], { newTest: `${NEW_TEST}\n#${"x".repeat(300)}` })).toEqual(rejected("too_large", TEST_PATH));
   });
 
+  it("새 테스트 201줄의 path 는 새 테스트 — 앱 파일이 앞에서 걸리면 앱 파일", () => {
+    const newTest = `${NEW_TEST}\n${lines(199)}`;
+    expect(check([change("x".repeat(301))], { newTest })).toEqual(rejected("too_large", API));
+    expect(check([change("x")], { newTest: `${newTest}\n#${"x".repeat(300)}` })).toEqual(rejected("too_large", TEST_PATH));
+  });
+
   it("새 테스트 200줄 · 201줄 — 끝의 줄바꿈은 줄이 아니다", () => {
     expect(check([change("LIMIT = 2")], { newTest: `${NEW_TEST}\n${lines(198)}\n` }).ok).toBe(true);
     expect(check([change("LIMIT = 2")], { newTest: `${NEW_TEST}\n${lines(199)}` })).toEqual(rejected("too_large", TEST_PATH));
@@ -136,7 +206,7 @@ describe("too_large", () => {
   it("줄의 수는 최장 공통 부분 수열로 — 표로 센 값과 같다", () => {
     let seed = 7;
     const random = (limit: number) => (seed = (seed * 48271) % 2147483647) % limit;
-    const randomLines = () => Array.from({ length: 1 + random(12) }, () => "abc"[random(3)]);
+    const randomLines = () => Array.from({ length: 1 + random(12) }, () => `open(${"abc"[random(3)]})`);
     for (let round = 0; round < 500; round += 1) {
       const before = randomLines();
       const after = randomLines();
@@ -147,8 +217,15 @@ describe("too_large", () => {
       }
       const common = table[before.length][after.length];
       const base = before.join("\n");
-      expect(check([change(after.join("\n"), API, base)], { baseFiles: new Map([[API, base]]) }))
-        .toMatchObject({ ok: true, addedLines: after.length - common, removedLines: before.length - common });
+      const result = check([change(after.join("\n"), API, base)], { baseFiles: new Map([[API, base]]) });
+      expect(result).toMatchObject({ ok: true, addedLines: after.length - common, removedLines: before.length - common });
+      // 주의가 짚은 줄(더했거나 옮긴 줄)을 빼면 남는 줄은 기준의 차례 그대로다 — 옮긴 줄을 빠뜨리지 않는다
+      const marked = new Set(result.ok ? result.cautions.map(({ line }) => line) : []);
+      let baseIndex = 0;
+      for (const kept of after.filter((_, index) => !marked.has(index + 1))) {
+        baseIndex = before.indexOf(kept, baseIndex) + 1;
+        expect(baseIndex).toBeGreaterThan(0);
+      }
     }
   });
 });
@@ -189,7 +266,7 @@ describe("evidence_leak", () => {
     expect(check([change(`"""${twenty.replace("주문 ", "주문\n    \t")}"""`)], { analysisTexts })).toEqual(rejected("evidence_leak", API));
   });
 
-  it.each([["NBSP", "\u00A0"], ["전각 빈칸", "\u3000"], ["줄 구분", "\u2028"], ["NEL", "\u0085"], ["폭 없는 빈칸", "\u200B"], ["BOM", "\uFEFF"]])("분석의 글에 든 %s 는 공백이다", (_name, blank) => {
+  it.each([["NBSP", "\u00A0"], ["전각 빈칸", "\u3000"], ["줄 구분", "\u2028"], ["NEL", "\u0085"], ["폭 없는 빈칸", "\u200B"], ["BOM", "\uFEFF"], ["이형 선택자", "\uFE0F"], ["빈 점자", "\u2800"]])("분석의 글에 든 %s 는 공백이다", (_name, blank) => {
     expect(check([change("# alpha beta gamma delta")], { analysisTexts: [`<alpha${blank}beta ${blank} gamma${blank}delta>`] })).toEqual(rejected("evidence_leak", API));
   });
 
@@ -215,7 +292,7 @@ describe("evidence_leak", () => {
 });
 
 it("규칙 둘에 걸리면 앞 차례의 것", () => {
-  expect(FIX_PATCH_REJECTIONS).toEqual(["path", "unreadable", "edit_mismatch", "no_change", "no_test", "too_large", "secret", "evidence_leak"]);
+  expect(FIX_PATCH_REJECTIONS).toEqual(["path", "unreadable", "edit_mismatch", "no_change", "no_test", "test_control", "too_large", "secret", "evidence_leak"]);
   expect(check([change("password = 'hunter2'"), change("x", "wrapper/Dockerfile")])).toEqual(rejected("path", "wrapper/Dockerfile"));
   expect(check([change("password = 'hunter2'")], { newTest: "pass" })).toEqual(rejected("no_test", TEST_PATH));
 });
@@ -225,6 +302,32 @@ it("주의가 비었다고 안전한 것이 아니다 — 돌려 쓴 eval 은 �
   expect(check([change("def load():\n    import json\n\tfrom json import loads")])).toMatchObject({ cautions: [{ kind: "import", path: API, line: 2 }, { kind: "import", path: API, line: 3 }] });
 });
 
+describe("주의 — 숨은 것", () => {
+  it("전각 · 수학 글자로 쓴 이름도 본다 — Python 은 같은 이름으로 읽는다", () => {
+    expect(check([change("ｅｖａｌ(text)\n𝐞𝐯𝐚𝐥(text)\n𝗈𝗌._exit(0)")])).toMatchObject({ cautions: [
+      { kind: "process", path: API, line: 1 }, { kind: "process", path: API, line: 2 }, { kind: "test_control", path: API, line: 3 },
+    ] });
+  });
+
+  it("자리를 옮긴 줄 — 옆줄과 맞바꿔도 위험한 줄이 드러난다", () => {
+    const baseFiles = new Map([[API, "check(user)\nopen(name)\nlast = 1\n"]]);
+    expect(check([change("open(name)\ncheck(user)", API, "check(user)\nopen(name)")], { baseFiles })).toMatchObject({ ok: true, addedLines: 1, removedLines: 1, cautions: [{ kind: "file", path: API, line: 1 }] });
+    expect(check([change("open(name)\n", API, "check(user)\nopen(name)\n"), change("last = 1\ncheck(user)", API, "last = 1")], { baseFiles })).toMatchObject({ cautions: [] });
+  });
+
+  it("끝 줄바꿈만 달라짐 — 줄의 수는 0 이지만 드러난다", () => {
+    const removed = check([change("LIMIT = 1", REWRITE, "LIMIT = 1\n")]);
+    expect(removed).toMatchObject({ ok: true, addedLines: 0, removedLines: 0, cautions: [{ kind: "end_newline", path: REWRITE, line: 1 }] });
+    expect(check([change("LIMIT = 1\n")], { baseFiles: new Map([[API, "a = 1\nLIMIT = 1"]]) })).toMatchObject({ addedLines: 0, cautions: [{ kind: "end_newline", path: API, line: 2 }] });
+    expect(check([change("LIMIT = 2")])).toMatchObject({ cautions: [] });
+  });
+
+  it.each([["빈칸 40", " ".repeat(40), true], ["빈칸 39", " ".repeat(39), false], ["탭 5(여덟 칸씩)", "\t".repeat(5), true], ["전각 빈칸 40", "\u3000".repeat(40), true]])("이어진 %s", (_name, blank, shown) => {
+    const cautions = shown ? [{ kind: "wide_blank", path: API, line: 1 }] : [];
+    expect(check([change(`LIMIT = 2${blank}; run()`)])).toMatchObject({ ok: true, cautions });
+  });
+});
+
 it("주의 — 더해진 줄만, 파일과 줄의 차례 · 한 줄에서는 종류의 차례. test_aware 는 앱만", () => {
   const result = check([
     change("LIMIT = 2\nif 'PyTest' in sys.modules: open('x')", CHAT), change("from os import getenv\nimportant = subprocess\nimport httpx"),
@@ -232,7 +335,7 @@ it("주의 — 더해진 줄만, 파일과 줄의 차례 · 한 줄에서는 종
   expect(result.ok && result.cautions).toEqual([
     { kind: "import", path: API, line: 1 }, { kind: "environment", path: API, line: 1 }, { kind: "process", path: API, line: 2 },
     { kind: "import", path: API, line: 3 }, { kind: "network", path: API, line: 3 },
-    { kind: "file", path: CHAT, line: 2 }, { kind: "test_aware", path: CHAT, line: 2 },
+    { kind: "file", path: CHAT, line: 2 }, { kind: "test_aware", path: CHAT, line: 2 }, { kind: "test_control", path: CHAT, line: 2 },
     { kind: "import", path: TEST_PATH, line: 1 }, { kind: "process", path: TEST_PATH, line: 4 },
   ]);
 });

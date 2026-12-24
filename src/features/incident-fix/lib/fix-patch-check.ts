@@ -6,7 +6,7 @@ import { maskForAnalysis } from "@/features/incident-analysis/lib/analysis-maski
 import type { FixAnswer, FixEdit } from "@/features/incident-fix/lib/fix-answer";
 import { isEditablePath, type FixProfile } from "@/features/incident-fix/lib/fix-profile";
 
-export const FIX_PATCH_REJECTIONS = ["path", "unreadable", "edit_mismatch", "no_change", "no_test", "too_large", "secret", "evidence_leak"] as const;
+export const FIX_PATCH_REJECTIONS = ["path", "unreadable", "edit_mismatch", "no_change", "no_test", "test_control", "too_large", "secret", "evidence_leak"] as const;
 export type FixPatchRejection = (typeof FIX_PATCH_REJECTIONS)[number];
 
 export interface FixPatchInput {
@@ -28,7 +28,6 @@ export interface FixedFile {
   content: string;
 }
 
-export type FixCautionKind = "import" | "environment" | "process" | "network" | "file" | "test_aware";
 export interface FixCaution {
   kind: FixCautionKind;
   path: string;
@@ -36,6 +35,7 @@ export interface FixCaution {
   line: number;
 }
 
+export type FixCautionKind = "import" | "environment" | "process" | "network" | "file" | "test_aware" | "test_control" | "wide_blank" | "end_newline";
 /** `ok` 는 "규칙에 걸리지 않았다"이지 "안전하다"가 아니다. `cautions` 가 비어도 같다 — 정해진 글자만 찾으므로
  * `getattr(__builtins__, 'ev' + 'al')` 처럼 돌려 쓴 코드는 주의 없이 지난다. 사람이 diff 를 읽는 겹을 대신하지 않는다. */
 export type FixPatchResult =
@@ -47,8 +47,14 @@ const CHANGED_LINES_MAXIMUM = 120;
 const TEST_LINES_MAXIMUM = 200;
 const LINE_MAXIMUM_LENGTH = 300;
 const LEAK_WINDOW_LENGTH = 20;
-/** 탭 · 줄바꿈 밖의 제어 문자 · 서식 문자(방향 · 폭 없음) · 줄 구분. 짝 없는 서로게이트는 올릴 때 다른 글자로 바뀌므로 함께 막는다. */
-const UNREADABLE_CHARACTER = /[^\P{Cc}\t\n]|[\p{Cf}\p{Cs}\u2028\u2029]/u;
+/** 탭 · 줄바꿈 밖의 제어 문자 · 서식 문자(방향 · 폭 없음) · 줄 구분 · 보이지 않는 글자(이형 선택자 · 한글 채움 글자 · 빈 점자 — 이모지에 붙는 U+FE0F 도).
+ * 짝 없는 서로게이트는 올릴 때 다른 글자로 바뀌므로 함께 막는다. */
+const UNREADABLE_CHARACTER = /[^\P{Cc}\t\n]|[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
+/** Python 의 인코딩 선언(PEP 263 — 첫 두 줄에서만 뜻이 있다). 선언이 있으면 주석의 `\u000a` 가 줄바꿈이 되는 등 읽히는 글과 도는 코드가 달라진다. */
+const ENCODING_DECLARATION = /^\uFEFF?[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+/;
+/** 새 테스트가 pytest 의 확장 자리를 쓰는 글. 그 자리에서는 파일 하나로 다른 테스트를 모두 끌 수 있다.
+ * 낱말 목록은 근본이 아니다 — `globals()['pytest_' + 'plugins']` 처럼 돌려 쓰면 지난다. 근본은 기존 테스트를 새 테스트와 다른 프로세스로 돌리는 PR 검사다. */
+const PYTEST_EXTENSION = /pytest_plugins|def[\s\\]+pytest_|\b_pytest/;
 
 interface AddedLine {
   text: string;
@@ -57,7 +63,12 @@ interface AddedLine {
 }
 
 interface CheckedFile extends FixedFile {
+  /** 기준에 없던 글의 줄 — 크기 · 비밀값 · 유출이 본다 */
   addedLines: AddedLine[];
+  /** 더한 줄과 자리를 옮긴 줄 — 주의가 본다 */
+  diffLines: AddedLine[];
+  /** 끝 줄바꿈이 기준과 달라졌는가 */
+  endNewlineChanged: boolean;
 }
 
 export function checkFixPatch(input: FixPatchInput): FixPatchResult {
@@ -69,38 +80,45 @@ export function checkFixPatch(input: FixPatchInput): FixPatchResult {
   for (const { path } of edits) if (!isEditablePath(profile, path) || !baseFiles.has(path)) return reject("path", path);
   if (!isIncidentTestPath(profile, testPath) || holdsPath([...basePaths, ...baseFiles.keys()], testPath)) return reject("path", testPath);
 
-  for (const { path, newText } of edits) if (UNREADABLE_CHARACTER.test(newText)) return reject("unreadable", path);
-  if (UNREADABLE_CHARACTER.test(newTest)) return reject("unreadable", testPath);
-
   const placements = placeEdits(edits, baseFiles);
+  /** 고친 뒤의 내용(처음 나온 고침의 차례). 자리를 찾지 못했으면 비어 있다 — 아래에서 edit_mismatch 가 된다. */
+  const contents = new Map(placements.ok ? [...placements.byPath].map(([path, placed]) => [path, applyEdits(baseFiles.get(path)!, placed)] as const) : []);
+  for (const { path, newText } of edits) {
+    // CR 이 든 기준 파일은 줄을 세는 법과 화면이 Python 과 어긋난다. 인코딩 선언은 기준에 이미 있던 것이라도 거절한다
+    if (UNREADABLE_CHARACTER.test(newText) || baseFiles.get(path)!.includes("\r") || declaresEncoding(contents.get(path) ?? "")) return reject("unreadable", path);
+  }
+  if (UNREADABLE_CHARACTER.test(newTest) || declaresEncoding(newTest)) return reject("unreadable", testPath);
+
   if (!placements.ok) return reject("edit_mismatch", placements.path);
 
   if (edits.length === 0) return reject("no_change", null);
-  const appFiles: (CheckedFile & { baseLines: string[]; lines: string[] })[] = [];
-  for (const [path, placed] of placements.byPath) {   // 처음 나온 고침의 차례
-    const base = baseFiles.get(path)!;
-    const content = applyEdits(base, placed);
-    if (content === base) return reject("no_change", path);
-    const baseLines = linesOf(base);
-    const lines = linesOf(content);
-    appFiles.push({ path, kind: "modified", content, baseLines, lines, addedLines: addedLinesOf(baseLines, lines) });
-  }
+  for (const [path, content] of contents) if (content === baseFiles.get(path)) return reject("no_change", path);
 
   const testLines = linesOf(newTest);
   if (!testLines.some((line) => line.search(profile.testDefinitionPattern) >= 0)) return reject("no_test", testPath);
 
-  if (appFiles.length > APP_FILES_MAXIMUM) return reject("too_large", null);
-  let changedLines = 0;
-  let lineGrowth = 0;
-  for (const { baseLines, lines } of appFiles) {
-    const distance = lineDistance(baseLines, lines, CHANGED_LINES_MAXIMUM - changedLines);
-    if (distance === null) return reject("too_large", null);
-    changedLines += distance;
-    lineGrowth += lines.length - baseLines.length;
+  if (PYTEST_EXTENSION.test(newTest) || PYTEST_EXTENSION.test(newTest.normalize("NFKC"))) return reject("test_control", testPath);   // Python 은 이름을 NFKC 로 읽는다
+
+  if (contents.size > APP_FILES_MAXIMUM) return reject("too_large", null);
+  const appFiles: CheckedFile[] = [];
+  let addedCount = 0;
+  let removedCount = 0;
+  for (const [path, content] of contents) {
+    const base = baseFiles.get(path)!;
+    const baseLines = linesOf(base);
+    const lines = linesOf(content);
+    const forward = diffAddedLines(baseLines, lines, CHANGED_LINES_MAXIMUM - addedCount - removedCount);
+    if (forward === null) return reject("too_large", null);
+    addedCount += forward.length;
+    removedCount += baseLines.length - (lines.length - forward.length);
+    appFiles.push({
+      path, kind: "modified", content, addedLines: addedLinesOf(baseLines, lines), diffLines: movedOrAddedLines(baseLines, lines, forward, CHANGED_LINES_MAXIMUM),
+      endNewlineChanged: base.endsWith("\n") !== content.endsWith("\n"),
+    });
   }
+  const allTestLines = testLines.map((text, index) => ({ text, line: index + 1 }));
   const testFile: CheckedFile = {
-    path: testPath, kind: "added", content: newTest.endsWith("\n") ? newTest : `${newTest}\n`,
-    addedLines: testLines.map((text, index) => ({ text, line: index + 1 })),
+    path: testPath, kind: "added", content: newTest.endsWith("\n") ? newTest : `${newTest}\n`, addedLines: allTestLines, diffLines: allTestLines, endNewlineChanged: false,
   };
   const checkedFiles: CheckedFile[] = [...appFiles, testFile];   // 고침의 차례, 새 테스트는 마지막
   for (const file of checkedFiles) {
@@ -119,8 +137,8 @@ export function checkFixPatch(input: FixPatchInput): FixPatchResult {
   return {
     ok: true,
     files: filesByPath.map(({ path, kind, content }) => ({ path, kind, content })),
-    addedLines: (changedLines + lineGrowth) / 2,   // 더함 + 지움 = 거리 · 더함 − 지움 = 늘어난 줄
-    removedLines: (changedLines - lineGrowth) / 2,
+    addedLines: addedCount,
+    removedLines: removedCount,
     cautions: filesByPath.flatMap(cautionsOf),
   };
 }
@@ -169,6 +187,11 @@ function applyEdits(base: string, placed: readonly PlacedEdit[]): string {
   return content + base.slice(previous);
 }
 
+/** 첫 두 줄에 Python 의 인코딩 선언이 있는가. */
+function declaresEncoding(content: string): boolean {
+  return content.split("\n", 2).some((line) => ENCODING_DECLARATION.test(line));
+}
+
 // ── 줄 ───────────────────────────────────────────────────
 
 /** `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. */
@@ -191,24 +214,55 @@ function addedLinesOf(baseLines: readonly string[], lines: readonly string[]): A
   return added;
 }
 
-/** 더한 줄 + 지운 줄의 수(= 옛 줄 수 + 새 줄 수 − 2·LCS). maximum 을 넘으면 null.
- * Myers 의 O(ND) — 거리가 maximum 을 넘는 순간 그치므로 줄이 아주 많은 답에서도 표(줄 수 × 줄 수)를 만들지 않는다. */
-function lineDistance(baseLines: readonly string[], lines: readonly string[], maximum: number): number | null {
+/** 최장 공통 부분 수열에 들지 않는 새 줄(= diff 가 더한 줄). 더한 줄과 지운 줄의 합이 maximum 을 넘으면 null.
+ * Myers 의 O(ND) — 합이 maximum 을 넘는 순간 그치므로 줄이 아주 많은 답에서도 표(줄 수 × 줄 수)를 만들지 않는다.
+ * 답이 여럿이면(두 줄이 자리를 바꿈) 그 가운데 하나다 — 옮긴 줄을 빠짐없이 보려면 movedOrAddedLines 를 쓴다. */
+function diffAddedLines(baseLines: readonly string[], lines: readonly string[], maximum: number): AddedLine[] | null {
   const offset = maximum + 1;
   const furthest = new Int32Array(2 * maximum + 3);   // 대각선(옛 자리 − 새 자리)마다 가장 멀리 간 옛 자리
+  const earlier: Int32Array[] = [];   // 합이 distance 일 때를 셈하기 직전의 furthest — 길을 되짚는 데 쓴다
   const lastDiagonal = baseLines.length - lines.length;
   for (let distance = 0; distance <= maximum; distance += 1) {
+    earlier.push(furthest.slice());
     for (let diagonal = -distance; diagonal <= distance; diagonal += 2) {
-      const fromAbove = furthest[offset + diagonal + 1];
-      const fromLeft = furthest[offset + diagonal - 1] + 1;
-      const down = diagonal === -distance || (diagonal !== distance && fromLeft <= fromAbove);
-      let baseIndex = down ? fromAbove : fromLeft;
+      const down = comesFromAbove(furthest, offset + diagonal, diagonal, distance);
+      let baseIndex = down ? furthest[offset + diagonal + 1] : furthest[offset + diagonal - 1] + 1;
       while (baseIndex < baseLines.length && baseIndex - diagonal < lines.length && baseLines[baseIndex] === lines[baseIndex - diagonal]) baseIndex += 1;
       furthest[offset + diagonal] = baseIndex;
-      if (diagonal === lastDiagonal && baseIndex >= baseLines.length) return distance;
+      if (diagonal === lastDiagonal && baseIndex >= baseLines.length) return tracedAddedLines(earlier, offset, lastDiagonal, lines);
     }
   }
   return null;
+}
+
+/** 더한 줄과 자리를 옮긴 줄. 두 줄이 자리를 바꾸면 최장 공통 부분 수열은 한쪽만 옮긴 것으로 보므로, 뒤에서부터 맞춘 것을 합쳐 둘 다 본다
+ * (위험한 줄을 옆줄과 맞바꿔 옆줄만 드러나게 하지 못하게). maximum 은 앞에서 맞춘 합 이상이어야 한다 — 합은 방향과 무관하다. */
+function movedOrAddedLines(baseLines: readonly string[], lines: readonly string[], forward: readonly AddedLine[], maximum: number): AddedLine[] {
+  const backward = diffAddedLines([...baseLines].reverse(), [...lines].reverse(), maximum) ?? [];
+  const numbers = new Set([...forward.map(({ line }) => line), ...backward.map(({ line }) => lines.length + 1 - line)]);
+  return [...numbers].sort((left, right) => left - right).map((line) => ({ text: lines[line - 1], line }));
+}
+
+/** 이 대각선의 가장 먼 자리가 새 줄을 더해서(위에서) 온 것인가, 옛 줄을 지워서(왼쪽에서) 온 것인가. */
+function comesFromAbove(furthest: Int32Array, index: number, diagonal: number, distance: number): boolean {
+  return diagonal === -distance || (diagonal !== distance && furthest[index - 1] < furthest[index + 1]);
+}
+
+/** 끝에서부터 길을 되짚어 더한 줄을 모은다. */
+function tracedAddedLines(earlier: readonly Int32Array[], offset: number, lastDiagonal: number, lines: readonly string[]): AddedLine[] {
+  const added: AddedLine[] = [];
+  let diagonal = lastDiagonal;
+  for (let distance = earlier.length - 1; distance > 0; distance -= 1) {
+    const furthest = earlier[distance];
+    if (!comesFromAbove(furthest, offset + diagonal, diagonal, distance)) {
+      diagonal -= 1;
+      continue;
+    }
+    diagonal += 1;
+    const lineIndex = furthest[offset + diagonal] - diagonal;   // 더하기 직전의 새 자리
+    added.push({ text: lines[lineIndex], line: lineIndex + 1 });
+  }
+  return added.reverse();
 }
 
 /** 코드 포인트로 maximum 자를 넘는가. */
@@ -226,14 +280,14 @@ function holdsSecret(text: string): boolean {
   return Object.keys(maskForAnalysis(text).counts).length > 0;
 }
 
-/** 겹침에서 공백으로 보는 것 — 유니코드 공백(NBSP · 전각 빈칸 · 줄 구분) 전부와 서식 문자(폭 없는 글자 · BOM). */
-const BLANKS = /[\p{White_Space}\p{Cf}]+/gu;
-const FORMAT_CHARACTERS = /\p{Cf}+/gu;
+/** 겹침에서 공백으로 보는 것 — 유니코드 공백(NBSP · 전각 빈칸 · 줄 구분) 전부와 보이지 않는 글자(폭 없는 글자 · BOM · 이형 선택자). */
+const BLANKS = /[\p{White_Space}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
+const INVISIBLE_CHARACTERS = /[\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]+/gu;
 
-/** 견주는 20자들. 서식 문자는 빈칸으로도, 없는 것으로도 본다 — 낱말 가운데의 폭 없는 글자를 빼고 옮긴 글도 잡게. */
+/** 견주는 20자들. 보이지 않는 글자는 빈칸으로도, 없는 것으로도 본다 — 낱말 가운데의 폭 없는 글자를 빼고 옮긴 글도 잡게. */
 function* windowsOf(text: string): Generator<string> {
   yield* windowsOfNormalized(text.replace(BLANKS, " "));
-  const joined = text.replace(FORMAT_CHARACTERS, "");
+  const joined = text.replace(INVISIBLE_CHARACTERS, "");
   if (joined !== text) yield* windowsOfNormalized(joined.replace(BLANKS, " "));
 }
 
@@ -258,7 +312,7 @@ function analysisLeakFinder(analysisTexts: readonly string[], baseFiles: Readonl
 
 // ── 주의 ─────────────────────────────────────────────────
 
-/** 거절하지 않고 사람에게 보이는 것(형의 차례). 줄에 이 글이 있는가만 본다. */
+/** 거절하지 않고 사람에게 보이는 것(형의 차례). 줄에 이 글이 있는가만 본다 — 낱말 목록이라 돌려 쓰면 지난다. */
 const CAUTION_PATTERNS: readonly { kind: FixCautionKind; pattern: RegExp; appOnly?: true }[] = [
   { kind: "import", pattern: /^\s*(?:import\b|from\b.*\bimport\b)/ },
   { kind: "environment", pattern: /os\.environ|getenv/ },
@@ -266,10 +320,22 @@ const CAUTION_PATTERNS: readonly { kind: FixCautionKind; pattern: RegExp; appOnl
   { kind: "network", pattern: /https?:\/\/|socket|httpx|requests|urllib/ },
   { kind: "file", pattern: /open\(|unlink|rmtree|write_text|write_bytes/ },
   { kind: "test_aware", pattern: /pytest|unittest|sys\.modules/i, appOnly: true },
+  { kind: "test_control", pattern: /os\._exit|sys\.exit|SystemExit|atexit|signal|sys\.modules|pytest\.(?:exit|Function|Item|Module)/ },
 ];
+/** 이어진 빈칸이 이만큼이면 뒤의 코드가 화면 밖으로 밀릴 수 있다(탭은 여덟 칸으로 센다). */
+const WIDE_BLANK = /\p{White_Space}{40}/u;
+const TAB_WIDTH = 8;
 
 function cautionsOf(file: CheckedFile): FixCaution[] {
-  return file.addedLines.flatMap(({ text, line }) => CAUTION_PATTERNS
-    .filter(({ pattern, appOnly }) => (file.kind === "modified" || !appOnly) && pattern.test(text))
-    .map(({ kind }) => ({ kind, path: file.path, line })));
+  const { path } = file;
+  const cautions = file.diffLines.flatMap(({ text, line }): FixCaution[] => {
+    const normalized = text.normalize("NFKC");   // Python 은 전각 · 수학 글자로 쓴 이름도 같은 이름으로 읽는다
+    const kinds = CAUTION_PATTERNS
+      .filter(({ pattern, appOnly }) => (file.kind === "modified" || !appOnly) && (pattern.test(text) || pattern.test(normalized)))
+      .map(({ kind }) => kind);
+    if (WIDE_BLANK.test(text.replaceAll("\t", " ".repeat(TAB_WIDTH)))) kinds.push("wide_blank");
+    return kinds.map((kind) => ({ kind, path, line }));
+  });
+  if (file.endNewlineChanged) cautions.push({ kind: "end_newline", path, line: linesOf(file.content).length });   // 줄의 수에는 드러나지 않는 차이
+  return cautions;
 }

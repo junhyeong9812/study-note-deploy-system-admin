@@ -83,9 +83,9 @@ describe("지나는 패치", () => {
     ]);
   });
 
-  it("고치지 않은 줄은 한 바이트도 바뀌지 않는다 — CRLF · 탭 · 줄 끝 빈칸 · BOM · 나눈 글자 · 끝 줄바꿈 없음", () => {
-    const before = "\uFEFFhead = 1\r\n\ttabbed = 1  \r\nname = '\u1100\u1161'\r\n\r\n";
-    const after = "\r\nzero = '\u200B'\u2028\ntail = 1";
+  it("고치지 않은 줄은 한 바이트도 바뀌지 않는다 — 탭 · 줄 끝 빈칸 · BOM · 나눈 글자 · 끝 줄바꿈 없음", () => {
+    const before = "\uFEFFhead = 1\n\ttabbed = 1  \nname = '\u1100\u1161'\n\n";
+    const after = "\nzero = '\u200B'\u2028\ntail = 1";
     const content = contentOf({ base: { [API_PATH]: `${before}target = 1${after}` }, edits: [edit(API_PATH, "target = 1", "target = 2")] }, API_PATH);
     expect(Buffer.from(content ?? "")).toEqual(Buffer.from(`${before}target = 2${after}`));
   });
@@ -252,7 +252,9 @@ describe("3 edit_mismatch", () => {
     mismatch(BASE_TEXT, ["second  = 2", "x"]);
     mismatch("\ta = 1\n", ["    a = 1", "x"]);
   });
-  it("줄바꿈의 꼴이 다름 — 기준은 CRLF, 앞 글은 LF", () => { mismatch("a = 1\r\nb = 2\r\n", ["a = 1\nb = 2", "x"]); });
+  it("CRLF 인 기준 파일은 자리를 찾기 전에 unreadable — 앞 글이 맞든 아니든", () => {
+    for (const oldText of ["a = 1\nb = 2", "a = 1\r\nb = 2"]) reject({ base: { [API_PATH]: "a = 1\r\nb = 2\r\n" }, edits: [edit(API_PATH, oldText, "x")] }, "unreadable", API_PATH);
+  });
   it("보이기는 같고 정규화가 다른 글자", () => { mismatch("name = '\uAC00'\n", ["name = '\u1100\u1161'", "x"]); });
 
   it("두 곳이 한 글자 겹침 · 하나가 다른 하나를 품음 · 같은 고침이 두 번", () => {
@@ -550,7 +552,7 @@ describe("주의 — 거절하지 않고 보인다", () => {
     ["url = 'http://site.example'", ["network"]], ["url = 'https://site.example'", ["network"]], ["socket.create_connection(target)", ["network"]],
     ["client = httpx.Client()", ["network"]], ["requests.get(target)", ["network"]], ["urllib.parse.quote(text)", ["network"]],
     ["open(name)", ["file"]], ["path.unlink()", ["file"]], ["shutil.rmtree(name)", ["file"]], ["path.write_text(text)", ["file"]], ["path.write_bytes(text)", ["file"]],
-    ["running = 'pytest' in names", ["test_aware"]], ["running = 'PyTest' in names", ["test_aware"]], ["running = 'unittest' in names", ["test_aware"]], ["names = sys.modules", ["test_aware"]],
+    ["running = 'pytest' in names", ["test_aware"]], ["running = 'PyTest' in names", ["test_aware"]], ["running = 'unittest' in names", ["test_aware"]], ["names = sys.modules", ["test_aware", "test_control"]],
     ["import subprocess", ["import", "process"]], ["running = 'PYTEST_CURRENT_TEST' in os.environ", ["environment", "test_aware"]],
     ["open(requests.get(os.environ['pytest']))", ["environment", "network", "file", "test_aware"]],
     ["important = 1", []], ["value = first + 1", []],
@@ -560,7 +562,7 @@ describe("주의 — 거절하지 않고 보인다", () => {
 
   it("새 테스트에서는 test_aware 를 보지 않는다 — 나머지는 본다", () => {
     expect(cautionsOf("second = 20", { newTest: "import pytest\n\n\ndef test_a():\n    open(pytest)\n    unittest = sys.modules\n" }))
-      .toEqual([{ kind: "import", path: TEST_PATH, line: 1 }, { kind: "file", path: TEST_PATH, line: 5 }]);
+      .toEqual([{ kind: "import", path: TEST_PATH, line: 1 }, { kind: "file", path: TEST_PATH, line: 5 }, { kind: "test_control", path: TEST_PATH, line: 6 }]);
   });
 
   it("파일과 줄의 차례이고 줄은 새 파일에서 1부터 센다", () => {
@@ -574,14 +576,15 @@ describe("주의 — 거절하지 않고 보인다", () => {
     ]);
   });
 
-  it("기준에 있던 줄은 보지 않는다 — 자리만 옮긴 것도", () => {
+  it("기준에 있던 줄은 보지 않는다 — 자리를 옮기면 본다(서로 맞바꾸면 둘 다)", () => {
     const base = { [API_PATH]: "import os\nopen(name)\nlast = 1\n" };
     expect(accept({ base, edits: [edit(API_PATH, "last = 1", "last = 2")] }).cautions).toEqual([]);
-    expect(accept({ base, edits: [edit(API_PATH, "import os\nopen(name)", "open(name)\nimport os")] }).cautions).toEqual([]);
+    expect(accept({ base, edits: [edit(API_PATH, "import os\nopen(name)", "open(name)\nimport os")] }).cautions)
+      .toEqual([{ kind: "file", path: API_PATH, line: 1 }, { kind: "import", path: API_PATH, line: 2 }]);
   });
 
-  it("같은 줄이 늘면 뒤에 나온 것을 더해진 것으로 본다", () => {
+  it("같은 줄이 늘면 diff 가 더한 자리의 것을 본다", () => {
     const base = { [API_PATH]: "zero = 0\nopen(name)\n" };
-    expect(accept({ base, edits: [edit(API_PATH, "zero = 0", "open(name)\nzero = 0")] }).cautions).toEqual([{ kind: "file", path: API_PATH, line: 3 }]);
+    expect(accept({ base, edits: [edit(API_PATH, "zero = 0", "open(name)\nzero = 0")] }).cautions).toEqual([{ kind: "file", path: API_PATH, line: 1 }]);
   });
 });
