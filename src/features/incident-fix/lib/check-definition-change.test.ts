@@ -14,7 +14,7 @@ it("정상 수정(앱 파일과 새 테스트) → clear", () => {
 
 describe("blocked", () => {
   it.each([
-    ".github/workflows/pr-check.yml", ".github/CODEOWNERS", ".GitHub/actions/x/action.yml", ".github", "wrapper/Dockerfile", "wrapper/dockerfile",
+    ".github/workflows/pr-check.yml", ".github/CODEOWNERS", ".GitHub/actions/x/action.yml", ".github", "wrapper/Dockerfile", "wrapper/dockerfile", "wrapper/Dockerfile.dockerignore", "wrapper/src/.pytest.ini",
     "wrapper/requirements-dev.txt", "wrapper/pyproject.toml", "wrapper/src/test/usecase/conftest.py", "Conftest.py", "setup.cfg",
   ])("%s", (filename) => {
     expect(verdictOf([APP, { filename, status: "modified" }])).toEqual({ verdict: "blocked", paths: [filename] });
@@ -29,6 +29,20 @@ describe("blocked", () => {
     ])).toEqual({ verdict: "blocked", paths: [workflow, "wrapper/tox.ini"] });
   });
 
+  it("이미 있는 테스트를 고침 · 지움 · 옮김 — 더하는 것만 된다", () => {
+    const oldTest = "wrapper/src/test/test_api.py";
+    for (const status of ["modified", "removed", "changed", "모르는 상태"]) expect(verdictOf([APP, { filename: oldTest, status }])).toEqual({ verdict: "blocked", paths: [oldTest] });
+    expect(verdictOf([{ filename: "docs/old.py", status: "renamed", previousFilename: oldTest }])).toEqual({ verdict: "blocked", paths: [oldTest] });
+    expect(verdictOf([{ filename: oldTest, status: "renamed", previousFilename: "docs/old.py" }])).toEqual({ verdict: "blocked", paths: [oldTest] });
+    expect(verdictOf([{ filename: "Wrapper/src/Test/test_api.py", status: "modified" }]).verdict).toBe("blocked");
+    expect(verdictOf([{ filename: oldTest, status: "added" }, { filename: "wrapper/src/test2/a.py", status: "modified" }])).toEqual({ verdict: "clear" });
+  });
+
+  it("프로필의 이름 · 경로에 대문자가 있어도 견준다", () => {
+    const profile = { checkPaths: ["App/Check.TOML"], checkNames: ["Jest.Config.js"], testDirectory: "App/Tests/" };
+    for (const filename of ["app/check.toml", "src/jest.config.js", "app/tests/a.py"]) expect(verdictOf([{ filename, status: "modified" }], { profile })).toEqual({ verdict: "blocked", paths: [filename] });
+  });
+
   it("목록이 모자라도 걸린 것이 있으면 blocked", () => {
     expect(verdictOf([{ filename: "wrapper/Dockerfile", status: "?" }], { changedFilesCount: 9, baseGithubHasSymlink: true }).verdict).toBe("blocked");
   });
@@ -39,7 +53,12 @@ describe("unknown", () => {
     expect(verdictOf([APP], { changedFilesCount: 2 })).toEqual(unknown("file_list_incomplete"));
     expect(verdictOf([])).toEqual(unknown("file_list_incomplete"));
     expect(verdictOf(Array.from({ length: 3_000 }, () => APP))).toEqual(unknown("file_list_incomplete"));
-    expect(verdictOf(Array.from({ length: 2_999 }, () => APP))).toEqual({ verdict: "clear" });
+    expect(verdictOf(Array.from({ length: 2_999 }, (_, index) => ({ filename: `docs/${index}.md`, status: "added" })))).toEqual({ verdict: "clear" });
+  });
+
+  it("같은 파일이 두 번 — 수는 맞지만 빠진 파일이 있다", () => {
+    expect(verdictOf([APP, APP])).toEqual(unknown("file_list_incomplete"));
+    expect(verdictOf([APP, APP], { changedFilesCount: 1 })).toEqual(unknown("file_list_incomplete"));
   });
 
   it.each(["", "a\0b", "a\\b", "/a", "a//b", "a/", "./.github/x", "a/../.github/x"])("읽지 못하는 경로 %j", (path) => {

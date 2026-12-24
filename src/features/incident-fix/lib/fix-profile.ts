@@ -36,9 +36,10 @@ export const FIX_PROFILES: Readonly<Partial<Record<DeployService, FixProfile>>> 
       ".github/workflows/pr-check.yml": "e3f37d248f5c2ee1022cdea88211fcaf2ed87ee6",
     },
     checkPaths: [
-      "wrapper/Dockerfile", "wrapper/.dockerignore", "wrapper/requirements.txt", "wrapper/requirements-dev.txt", "wrapper/pyproject.toml",
+      "wrapper/Dockerfile", "wrapper/Dockerfile.dockerignore", "wrapper/.dockerignore",
+      "wrapper/requirements.txt", "wrapper/requirements-dev.txt", "wrapper/pyproject.toml",
     ],
-    checkNames: ["conftest.py", "pytest.ini", "tox.ini", "setup.cfg"],
+    checkNames: ["conftest.py", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"],
   },
 };
 
@@ -67,7 +68,7 @@ export function readablePaths(profile: FixProfile, entries: readonly { path: str
 /** 고칠 수 있는 경로의 꼴인가(기준에 있는지는 부르는 쪽이 본다). 검사를 바꾸는 이름(conftest.py 등)은 앱 폴더 안에서도 안 된다. */
 export function isEditablePath(profile: FixProfile, path: string): boolean {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
-  return isAppSource(profile, path) && !profile.checkNames.includes(name);
+  return isAppSource(profile, path) && !profile.checkNames.some((checkName) => checkName.toLowerCase() === name);
 }
 
 const INCIDENT_HASH = /^[0-9a-f]{12}$/;

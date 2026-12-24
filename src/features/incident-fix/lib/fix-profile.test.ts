@@ -30,7 +30,15 @@ describe("readablePaths", () => {
   });
 });
 
+it("readablePaths — 모드가 보통 파일이어도 blob 이 아니면 읽지 않는다", () => {
+  expect(readablePaths(profile, [file("wrapper/src/app/api.py", "100644", "commit"), file("wrapper/src/app/api.py", "100644", "tree")])).toEqual([]);
+});
+
 describe("isEditablePath", () => {
+  it("프로필의 checkNames 에 대문자가 있어도 막는다", () => {
+    expect(isEditablePath({ ...profile, checkNames: ["Settings.py"] }, "wrapper/src/app/settings.py")).toBe(false);
+  });
+
   it("앱 소스만", () => {
     expect(isEditablePath(profile, "wrapper/src/app/usecase/chat.py")).toBe(true);
   });

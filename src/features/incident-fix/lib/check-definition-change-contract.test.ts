@@ -21,7 +21,7 @@ describe("clear", () => {
 
   it.each([
     ["앞부분만 같은 폴더", ".github-old/ci.yml"], ["점이 없는 폴더", "docs/github/ci.yml"], ["Dockerfile 뒤에 글이 붙음", "wrapper/Dockerfile.bak"],
-    ["다른 폴더의 requirements.txt", "docs/requirements.txt"], ["conftest 앞에 글이 붙음", "wrapper/src/test/my_conftest.py"], ["conftest 뒤에 글이 붙음", "wrapper/src/test/conftest.py.md"],
+    ["다른 폴더의 requirements.txt", "docs/requirements.txt"], ["conftest 앞에 글이 붙음", "wrapper/src/app/my_conftest.py"], ["conftest 뒤에 글이 붙음", "wrapper/src/app/conftest.py.md"],
     ["이름이 conftest.py 인 폴더", "wrapper/conftest.py/readme.md"], ["점으로 시작하는 보통 파일", ".gitignore"], ["빈칸과 한글", "docs/설계 문서.md"],
   ])("막는 것의 바로 옆 — %s", (_label, filename) => {
     expect(verdictOf([modified(filename)])).toEqual({ verdict: "clear" });
@@ -60,7 +60,7 @@ describe("blocked", () => {
 
   it("Dockerfile 과 conftest.py 의 이름을 바꿔 없앰", () => {
     expect(verdictOf([renamed("wrapper/Dockerfile", "wrapper/Dockerfile.old"), renamed("wrapper/src/test/conftest.py", "wrapper/src/test/helpers.py")]))
-      .toEqual({ verdict: "blocked", paths: ["wrapper/Dockerfile", "wrapper/src/test/conftest.py"] });
+      .toEqual({ verdict: "blocked", paths: ["wrapper/Dockerfile", "wrapper/src/test/conftest.py", "wrapper/src/test/helpers.py"] });
   });
 
   it("상태가 이름 바꾸기가 아니어도 앞 이름을 본다", () => {
