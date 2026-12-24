@@ -312,15 +312,16 @@ function analysisLeakFinder(analysisTexts: readonly string[], baseFiles: Readonl
 
 // ── 주의 ─────────────────────────────────────────────────
 
-/** 거절하지 않고 사람에게 보이는 것(형의 차례). 줄에 이 글이 있는가만 본다 — 낱말 목록이라 돌려 쓰면 지난다. */
+/** 거절하지 않고 사람에게 보이는 것(형의 차례). 줄에 이 글이 있는가만 본다 — 낱말 목록이라 돌려 쓰면 지난다.
+ * Python 은 점의 둘레와 여는 괄호 앞의 빈칸을 허락한다(`os . environ` · `open (…)`). 줄 하나씩 보므로 줄을 나눠 쓴 것은 지난다. */
 const CAUTION_PATTERNS: readonly { kind: FixCautionKind; pattern: RegExp; appOnly?: true }[] = [
   { kind: "import", pattern: /^\s*(?:import|from(?![\p{L}\p{M}\p{N}_]).*(?<![\p{L}\p{M}\p{N}_])import)(?![\p{L}\p{M}\p{N}_])/u },
-  { kind: "environment", pattern: /os\.environ|getenv/ },
-  { kind: "process", pattern: /subprocess|os\.system|os\.exec|os\.spawn|eval\(|exec\(|__import__|compile\(/ },
+  { kind: "environment", pattern: /os\s*\.\s*environ|getenv/ },
+  { kind: "process", pattern: /subprocess|os\s*\.\s*(?:system|exec|spawn)|(?:eval|exec|compile)\s*\(|__import__/ },
   { kind: "network", pattern: /https?:\/\/|socket|httpx|requests|urllib/ },
-  { kind: "file", pattern: /open\(|unlink|rmtree|write_text|write_bytes/ },
-  { kind: "test_aware", pattern: /pytest|unittest|sys\.modules/i, appOnly: true },
-  { kind: "test_control", pattern: /os\._exit|sys\.exit|SystemExit|atexit|signal|sys\.modules|pytest\.(?:exit|Function|Item|Module)|session\.items|pluginmanager|request\.(?:session|config)/ },
+  { kind: "file", pattern: /open\s*\(|unlink|rmtree|write_text|write_bytes/ },
+  { kind: "test_aware", pattern: /pytest|unittest|sys\s*\.\s*modules/i, appOnly: true },
+  { kind: "test_control", pattern: /os\s*\.\s*_exit|sys\s*\.\s*(?:exit|modules)|SystemExit|atexit|signal|pytest\s*\.\s*(?:exit|Function|Item|Module)|session\s*\.\s*items|pluginmanager|request\s*\.\s*(?:session|config)/ },
 ];
 /** 이어진 빈칸이 이만큼이면 뒤의 코드가 화면 밖으로 밀릴 수 있다(탭은 여덟 칸으로 센다). */
 const WIDE_BLANK = /\p{White_Space}{40}/u;

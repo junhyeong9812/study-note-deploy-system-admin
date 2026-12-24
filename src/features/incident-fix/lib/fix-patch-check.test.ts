@@ -337,6 +337,15 @@ describe("주의 — 숨은 것", () => {
     ] });
   });
 
+  it.each([
+    ["open (\"out.txt\", \"w\")", ["file"]], ["eval (x)", ["process"]], ["exec\t(x)", ["process"]], ["compile  (x)", ["process"]], ["os . environ", ["environment"]],
+    ["os .system(x)", ["process"]], ["os. execv(x)", ["process"]], ["os . spawnv(x)", ["process"]], ["sys . modules", ["test_aware", "test_control"]],
+    ["os . _exit(0)", ["test_control"]], ["sys . exit(0)", ["test_control"]], ["pytest . exit(0)", ["test_aware", "test_control"]],
+    ["session . items", ["test_control"]], ["request . session", ["test_control"]], ["request . config", ["test_control"]],
+  ])("띄어 써도 같은 코드다 — %s", (line, kinds) => {
+    expect(check([change(line)])).toMatchObject({ ok: true, cautions: kinds.map((kind) => ({ kind, path: API, line: 1 })) });
+  });
+
   it("자리를 옮긴 줄 — 옆줄과 맞바꿔도 위험한 줄이 드러난다", () => {
     const baseFiles = new Map([[API, "check(user)\nopen(name)\nlast = 1\n"]]);
     expect(check([change("open(name)\ncheck(user)", API, "check(user)\nopen(name)")], { baseFiles })).toMatchObject({ ok: true, addedLines: 1, removedLines: 1, cautions: [{ kind: "file", path: API, line: 1 }] });
