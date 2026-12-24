@@ -193,7 +193,7 @@ describe("한글 이름", () => {
   });
 
   it("한글 뒤의 _pytest · 한글이 붙은 import 는 다른 이름이다", () => {
-    expect(cautionsOf("def test_로그_pytest_값():\n    import값 = 1\n    from값 = '가import'\n    from값 = 'x import'")).toEqual([]);
+    expect(cautionsOf("def test_로그_pytest_값():\n    import값 = 1\n    from값 = '가import'\n    from값 = 'x import'\n    from app 값import")).toEqual([]);
     expect(cautionsOf("def test_값():\n    from app import(값)\n    import\tjson")).toMatchObject([{ kind: "import", line: 2 }, { kind: "import", line: 3 }]);
   });
 });
