@@ -52,9 +52,9 @@ const LEAK_WINDOW_LENGTH = 20;
 const UNREADABLE_CHARACTER = /[^\P{Cc}\t\n]|[\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
 /** Python 의 인코딩 선언(PEP 263 — 첫 두 줄에서만 뜻이 있다). 선언이 있으면 주석의 `\u000a` 가 줄바꿈이 되는 등 읽히는 글과 도는 코드가 달라진다. */
 const ENCODING_DECLARATION = /^\uFEFF?[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+/;
-/** 새 테스트가 pytest 의 확장 자리를 쓰는 글. 그 자리에서는 파일 하나로 다른 테스트를 모두 끌 수 있다.
+/** 새 테스트가 pytest 의 확장 자리를 쓰는 글. 그 자리에서는 파일 하나로 다른 테스트를 모두 끌 수 있다. 낱말의 경계는 유니코드로 본다(`\b` 는 한글을 낱말로 보지 않는다).
  * 낱말 목록은 근본이 아니다 — `globals()['pytest_' + 'plugins']` 처럼 돌려 쓰면 지난다. 근본은 기존 테스트를 새 테스트와 다른 프로세스로 돌리는 PR 검사다. */
-const PYTEST_EXTENSION = /pytest_plugins|def[\s\\]+pytest_|\b_pytest/;
+const PYTEST_EXTENSION = /pytest_plugins|def[\s\\]+pytest_|(?<![\p{L}\p{M}\p{N}_])_pytest/u;
 
 interface AddedLine {
   text: string;
@@ -314,13 +314,13 @@ function analysisLeakFinder(analysisTexts: readonly string[], baseFiles: Readonl
 
 /** 거절하지 않고 사람에게 보이는 것(형의 차례). 줄에 이 글이 있는가만 본다 — 낱말 목록이라 돌려 쓰면 지난다. */
 const CAUTION_PATTERNS: readonly { kind: FixCautionKind; pattern: RegExp; appOnly?: true }[] = [
-  { kind: "import", pattern: /^\s*(?:import\b|from\b.*\bimport\b)/ },
+  { kind: "import", pattern: /^\s*(?:import|from(?![\p{L}\p{M}\p{N}_]).*(?<![\p{L}\p{M}\p{N}_])import)(?![\p{L}\p{M}\p{N}_])/u },
   { kind: "environment", pattern: /os\.environ|getenv/ },
   { kind: "process", pattern: /subprocess|os\.system|os\.exec|os\.spawn|eval\(|exec\(|__import__|compile\(/ },
   { kind: "network", pattern: /https?:\/\/|socket|httpx|requests|urllib/ },
   { kind: "file", pattern: /open\(|unlink|rmtree|write_text|write_bytes/ },
   { kind: "test_aware", pattern: /pytest|unittest|sys\.modules/i, appOnly: true },
-  { kind: "test_control", pattern: /os\._exit|sys\.exit|SystemExit|atexit|signal|sys\.modules|pytest\.(?:exit|Function|Item|Module)/ },
+  { kind: "test_control", pattern: /os\._exit|sys\.exit|SystemExit|atexit|signal|sys\.modules|pytest\.(?:exit|Function|Item|Module)|session\.items|pluginmanager|request\.(?:session|config)/ },
 ];
 /** 이어진 빈칸이 이만큼이면 뒤의 코드가 화면 밖으로 밀릴 수 있다(탭은 여덟 칸으로 센다). */
 const WIDE_BLANK = /\p{White_Space}{40}/u;

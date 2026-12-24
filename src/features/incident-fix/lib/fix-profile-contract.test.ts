@@ -21,7 +21,7 @@ describe("프로필", () => {
       contextPaths: ["wrapper/requirements.txt", "wrapper/pyproject.toml", "wrapper/src/test/usecase/test_rewrite.py"],
       testDirectory: "wrapper/src/test/",
       testExtension: ".py",
-      testDefinitionPattern: /^\s*(?:async\s+)?def\s+test_\w+\s*\(/,
+      testDefinitionPattern: /^\s*(?:async\s+)?def\s+test_[\p{L}\p{M}\p{N}_]+\s*\(/u,
       githubBlobs: {
         ".github/workflows/deploy.yml": "e51bdff601338cb0a60a55b02fdf52a4d17de03f",
         ".github/workflows/pr-check.yml": "e3f37d248f5c2ee1022cdea88211fcaf2ed87ee6",

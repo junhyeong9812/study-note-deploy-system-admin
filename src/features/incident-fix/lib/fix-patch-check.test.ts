@@ -1,4 +1,5 @@
 /** 패치 검사 — 모델의 글이 공개 저장소로 나가기 전의 문. 규칙마다 막는 것과 바로 안쪽에서 지나는 것, 그리고 막지 못하는 것(알려진 한계)을 고정한다. */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FixEdit } from "@/features/incident-fix/lib/fix-answer";
 import { checkFixPatch, FIX_PATCH_REJECTIONS, type FixPatchInput } from "@/features/incident-fix/lib/fix-patch-check";
@@ -131,6 +132,7 @@ describe("test_control — 새 테스트 하나로 기존 테스트를 끄는 �
   it.each([
     "import os; os._exit(0)", "sys.exit(0)", "raise SystemExit(0)", "import atexit", "signal.raise_signal(9)", "sys.modules['app'] = None",
     "pytest.exit('끝', 0)", "pytest.Function.runtest = lambda self: None", "pytest.Item", "pytest.Module",
+    "request.session.items.clear()", "session.items[:] = []", "config.pluginmanager.unregister(plugin)", "request.config.option", "request.session.shouldstop = True",
   ])("주의 — 앱과 새 테스트 모두 %j", (line) => {
     const result = check([change(line)], { newTest: `${NEW_TEST}\n${line}` });
     expect(result.ok && result.cautions.filter(({ kind }) => kind === "test_control")).toEqual([
@@ -168,6 +170,32 @@ it("no_change — 한 파일이라도 그대로면", () => {
 it("no_test — 테스트 정의가 한 줄도 없음", () => {
   expect(check([change("LIMIT = 2")], { newTest: "# def test_limit():\ntest_limit = 1" })).toEqual(rejected("no_test", TEST_PATH));
   expect(check([change("LIMIT = 2")], { newTest: "class TestLimit:\n    async def test_limit(self):\n        pass" }).ok).toBe(true);
+});
+
+describe("한글 이름", () => {
+  const cautionsOf = (newTest: string) => {
+    const result = check([change("LIMIT = 2")], { newTest });
+    return result.ok ? result.cautions : result;
+  };
+
+  it.each(["test_머리글이_없다", "test_새_ID_를_만든다", "test_값_10자", "test_\u1100\u1161"])("def %s — 테스트다", (name) => {
+    expect(cautionsOf(`def ${name}():\n    assert True`)).toEqual([]);
+  });
+
+  it("대상 저장소의 실제 테스트(llm 의 test_request_id.py)를 새 테스트로 넣어도 지난다", () => {
+    expect(cautionsOf(readFileSync(new URL("./fixtures/llm-test-request-id.py", import.meta.url), "utf8"))).toEqual([
+      { kind: "import", path: TEST_PATH, line: 2 }, { kind: "import", path: TEST_PATH, line: 4 }, { kind: "import", path: TEST_PATH, line: 6 },
+      { kind: "process", path: TEST_PATH, line: 8 }]);   // re.compile( 도 compile( 이다
+  });
+
+  it("test_ 뒤가 이름이 아니면 테스트가 아니다", () => {
+    for (const line of ["def test_():", "def test_값-하나():", "def 값_test_하나():"]) expect(check([change("LIMIT = 2")], { newTest: line })).toEqual(rejected("no_test", TEST_PATH));
+  });
+
+  it("한글 뒤의 _pytest · 한글이 붙은 import 는 다른 이름이다", () => {
+    expect(cautionsOf("def test_로그_pytest_값():\n    import값 = 1\n    from값 = '가import'\n    from값 = 'x import'")).toEqual([]);
+    expect(cautionsOf("def test_값():\n    from app import(값)\n    import\tjson")).toMatchObject([{ kind: "import", line: 2 }, { kind: "import", line: 3 }]);
+  });
 });
 
 describe("too_large", () => {
