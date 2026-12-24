@@ -34,6 +34,8 @@ import {
 } from "@/shared/lib/upstream-test-fakes";
 
 const T = TRACE_START_MILLISECONDS;
+/** 화면이 보는 지금 — 고정 자료(TRACE_START_MILLISECONDS)가 30일 조회 창 안에 있게 고정한다(실제 시계를 쓰면 날짜가 지나 깨진다). */
+const NOW = T + 2 * 24 * 60 * 60 * 1000;
 const SCRIPT_MESSAGE = `<img src=x onerror=alert(1)><script>alert("x")</script> & 끝`;
 
 let observeHandler: RoutedFetchHandler = createFakeObserveLogs(chatScenarioLines()).handler;
@@ -130,6 +132,8 @@ function expectTraceForm(html: string, value: string) {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   vi.unstubAllEnvs();
   vi.stubEnv("SESSION_SECRET", FAKE_SIGNING_KEY);
   vi.stubEnv("ADMIN_ORIGIN", FAKE_ORIGIN);
@@ -148,6 +152,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

@@ -32,7 +32,7 @@ vi.mock("next/navigation", () => ({
 import { SESSION_COOKIE_NAME, SESSION_LIFETIME_MILLISECONDS, issueSessionToken } from "@/features/auth/lib/session";
 import { FAKE_ORIGIN, FAKE_SIGNING_KEY } from "@/features/auth/lib/test-fakes";
 import { createFakeObserveLogs } from "@/features/log-trace/lib/log-trace-test-fakes";
-import { TRACE_REQUEST_ID, chatScenarioLines } from "@/features/request-trace/lib/request-trace-test-fakes";
+import { TRACE_REQUEST_ID, TRACE_START_MILLISECONDS, chatScenarioLines } from "@/features/request-trace/lib/request-trace-test-fakes";
 import { callsToPath, createFakeObserveTraffic, observeLogsAndTraffic } from "@/features/request-trace/lib/traffic-span-test-fakes";
 import type { RequestTraceView } from "@/features/request-trace/lib/request-trace-view";
 import { loadRequestTrace, requestTraceResponse } from "@/features/request-trace/server/request-trace";
@@ -46,6 +46,8 @@ const SOURCE_DIRECTORY = fileURLToPath(new URL("../../..", import.meta.url));
 const FEATURE_DIRECTORY = join(SOURCE_DIRECTORY, "features", "request-trace");
 const OTHER_KEY = "fake-other-signing-key-for-tests-0000000000";
 const DAY = 24 * 60 * 60 * 1000;
+/** 화면이 보는 지금 — 고정 자료(TRACE_START_MILLISECONDS)가 30일 조회 창 안에 있게 고정한다(실제 시계를 쓰면 날짜가 지나 깨진다). */
+const NOW = TRACE_START_MILLISECONDS + 2 * DAY;
 
 /** 관측 서버 하나 — 로그(`/logs`)와 통신(`/traffic/*` — T7, 비어 있음). */
 function defaultObserveHandler(): RoutedFetchHandler {
@@ -90,6 +92,8 @@ function everythingLogged(): string {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   vi.unstubAllEnvs();
   vi.stubEnv("SESSION_SECRET", FAKE_SIGNING_KEY);
   vi.stubEnv("ADMIN_ORIGIN", FAKE_ORIGIN);
@@ -114,6 +118,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
