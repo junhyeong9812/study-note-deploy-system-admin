@@ -66,6 +66,13 @@ describe("unknown", () => {
     if (path !== "") expect(verdictOf([{ filename: "a", status: "renamed", previousFilename: path }])).toEqual(unknown("unreadable_path"));
   });
 
+  it.each([["줄바꿈", "\n"], ["탭", "\t"], ["DEL", "\u007F"], ["방향 뒤집기", "\u202E"], ["폭 없는 빈칸", "\u200B"], ["이형 선택자", "\uFE0F"], ["한글 채움 글자", "\u3164"], ["빈 점자", "\u2800"], ["줄 구분", "\u2028"], ["주석 표지", "\uFFF9"], ["짝 없는 서로게이트", "\uD800"]])(
+    "경로에 든 %s — 지금 이름이든 옛 이름이든", (_name, character) => {
+      const path = `wrapper/src/app/a${character}.py`;
+      expect(verdictOf([APP, { filename: path, status: "added" }])).toEqual(unknown("unreadable_path"));
+      expect(verdictOf([{ filename: "docs/a.md", status: "renamed", previousFilename: path }])).toEqual(unknown("unreadable_path"));
+    });
+
   it("모르는 상태 · 옛 이름이 없음 · .github 아래의 링크", () => {
     expect(verdictOf([{ ...APP, status: "Modified" }])).toEqual(unknown("unknown_status"));
     expect(verdictOf([{ ...APP, status: "renamed" }])).toEqual(unknown("previous_name_missing"));

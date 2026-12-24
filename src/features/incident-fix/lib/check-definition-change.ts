@@ -38,8 +38,11 @@ function namesOf({ filename, previousFilename }: ChangedFile): string[] {
   return previousFilename ? [filename, previousFilename] : [filename];
 }
 
+/** 역빗금 · 제어 문자 · 보이지 않는 글자 — 화면에서 다른 이름으로 읽히므로 그 목록을 믿지 않는다. */
+const UNREADABLE_PATH_CHARACTER = /[\\\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
+
 function isReadablePath(path: string): boolean {
-  return !/[\0\\]/.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
+  return !UNREADABLE_PATH_CHARACTER.test(path) && path.split("/").every((part) => part !== "" && part !== "." && part !== "..");
 }
 
 export function checkDefinitionVerdict(input: CheckDefinitionInput): CheckDefinitionVerdict {
