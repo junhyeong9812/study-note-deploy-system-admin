@@ -2,7 +2,7 @@
 
 운영자 한 명이 배포 이력 · 로그 · 서비스 상태 · 로그인 시도 기록을 읽기 전용으로 보는 어드민 화면(Next.js 15 App Router).
 어드민 백엔드는 따로 두지 않는다 — 이 앱의 서버 쪽 코드가 master · 관측 · 알림 · backend 서버를 직접 부른다.
-지금 있는 것: 로그인(`/login`) · 로그인 뒤 홈(`/`, 화면 넷의 메뉴) · 화면 넷(`/deploys` · `/logs` · `/status` · `/login-attempts`) · 방문 기록(`/visits` — 아래 "방문 기록") · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/health` · 화면 넷과 두 상세의 데이터 경로(아래 "구성") · Claude 사용량(`/claude-usage` — 아래 "Claude 사용량") · 알림 설정(`/alert-settings` — 아래 "알림 설정") · 주인 표시(`/owner-mark` — 아래 "주인 표시").
+지금 있는 것: 로그인(`/login`) · 로그인 뒤 홈(`/`, 화면 넷의 메뉴) · 화면 넷(`/deploys` · `/logs` · `/status` · `/login-attempts`) · 방문 기록(`/visits` — 아래 "방문 기록") · `POST /api/auth/login` · `POST /api/auth/logout` · `GET /api/health` · 화면 넷과 두 상세의 데이터 경로(아래 "구성") · Claude 사용량(`/claude-usage` — 아래 "Claude 사용량") · 알림 설정(`/alert-settings` — 아래 "알림 설정") · 주인 표시(`/owner-mark` — 아래 "주인 표시") · 가입 신청(`/accounts` — 아래 "가입 신청").
 
 ## 구성
 
@@ -89,6 +89,7 @@
   `OWNER_COOKIE_SECRET`(주인 표시의 서명 열쇠 — backend 와 같은 값 · UTF-8 32바이트 이상 · **글자 그대로** 쓴다, 앞뒤 공백도 열쇠의 일부) · `OWNER_COOKIE_DOMAIN`(쿠키의 Domain — 어드민과 사이트가 함께 속한 상위 도메인, `ADMIN_ORIGIN` 의 호스트가 그 도메인이거나 그 아래) — 하나라도 쓸 수 없으면 주인 표시 화면이 "설정 없음"이고 표시하기는 503(시작 검사에 넣지 않는다). 열쇠만 없고 도메인이 맞으면 지우기는 된다.
   `ALERT_SETTINGS_SECRET`(알림 서버의 **설정용** 비밀값 — 알림 서버의 것과 같은 값 · `ALERT_SECRET` 과 다른 값, 머리글 `X-Alert-Settings-Secret` 으로만 싣는다) — 비면 알림 설정 화면은 "설정 없음"이고 시험 발송과 감시 대상 편집 네 동작(더하기 · 고치기 · 빼기 · 되돌리기)은 503(알림 서버를 부르지 않는다 · `ALERT_SECRET` 으로 대신하지 않는다 · 시작 검사에 넣지 않는다).
   `LLM_URL`(llm 래퍼의 주소 — 해석되는 http(s), 끝의 `/` 허용 · 통신 지도의 의존의 선이 `GET /health` 를 부른다) — 비면 llm 의 선은 "설정 없음"이고 부르지 않는다(시작 검사에 넣지 않는다).
+  `ACCOUNT_ADMIN_SECRET`(backend 의 가입 관리 API 비밀값 — backend 의 것과 같은 값 · UTF-8 32바이트 이상, 머리글 `X-Account-Admin-Secret` 으로만 싣는다) — 비면 가입 신청 화면이 "설정 없음"이고 바꾸기는 503(backend 를 부르지 않는다 · 시작 검사에 넣지 않는다). 짧거나 다른 값이면 backend 가 거절해 "비밀값 거절됨".
 
 ## 방문 기록
 
@@ -194,3 +195,14 @@
 - 화면의 판정은 **어드민에 온 쿠키만** 본다 — 사이트 호스트에만 붙은 같은 이름의 쿠키는 어드민에 오지 않는다(사이트의 판정은 backend 의 `GET /api/owner` 가 정본). 날 `Cookie` 머리글에서 이름이 정확히 `study_owner` 인 조각을 직접 세어(Next 의 쿠키 읽기는 같은 이름이면 마지막 값 하나만 준다) 같은 이름의 쿠키가 둘이면 화면도 backend 처럼 `malformed` 다.
 - 되돌리는 법: 그 브라우저에서 "주인 표시 지우기"(같은 이름 · Domain · Path 에 `Max-Age=0`) · 모든 표시를 한꺼번에 없애려면 `OWNER_COOKIE_SECRET` 을 바꾼다(어드민과 backend 를 함께).
 - 로그: 한 번에 한 줄 `owner-mark:<set|cleared|origin_rejected|unauthenticated|rate_limited|not_configured> action=<set|clear> account=<계정>`(`not_configured` 는 뒤에 ` problems=<secret_unusable|domain_invalid|admin_outside_domain,…>`).
+
+## 가입 신청
+
+`/accounts` 는 GitHub 으로 가입을 신청한 사람을 보고 승인 · 거절 · 정지 · 정지 풀기 · 삭제하는 화면이다(`GET /api/accounts` 는 같은 데이터의 JSON). 브라우저는 backend 를 부르지 않는다 — 어드민 서버가 세션을 확인한 뒤에만 `BACKEND_URL` 의 `/internal/accounts` 를 부르고, 비밀값은 머리글 `X-Account-Admin-Secret` 으로만 싣는다.
+
+- 보이는 것: 신청을 받는 중인지 · 대기 수와 상한 · 신청 / 이용 중 / 거절 / 정지의 네 묶음(backend 가 준 차례 그대로). 계정마다 GitHub 이름 · 번호 · 신청 시각 · 상태 · 단추. 설정의 허용 목록에 든 계정은 "이용 중"에 "설정으로 허용"으로 보이고 단추가 없다. 마지막 로그인은 이용 중 · 정지에만 보인다(신청만 한 사람의 값은 로그인한 때가 아니다).
+- GitHub 이름은 바깥에서 온 글이다: 이스케이프하고, 보이지 않는 글자는 바꿔 보이고, 이름의 꼴(영문 · 숫자 · `-`, 39자까지)이 맞을 때만 프로필 링크를 만든다.
+- 바꾸기(`POST /api/accounts/change` — 폼, 스크립트 없음)의 차례: 출처(403 JSON) → 세션(401 JSON) → 본문의 꼴(400) · 할 수 있는 바꿈인가(422) → 설정(503) → **목록을 서버가 다시 읽는다**(읽지 못하면 바꾸지 않는다 — 503) → 없는 계정 404 · 설정으로 허용한 계정 409 · 화면이 본 상태와 다름 409 → (승인 · 정지 풀기 · 삭제만) 두 걸음 → backend 에 한 번.
+- **승인 · 정지 풀기 · 삭제는 두 걸음**(Claude 상한을 넓힐 때와 같은 꼴): 확인 화면 200 → 확인 값(꼴 400 · 다름 409 · 5분 지남 410) → 비밀번호(로그인과 같은 흐름 — 빈 · 틀림 401 · 잠김 423 · 잦음 429). 확인 값이 틀리면 비밀번호를 보지 않는다. 확인 값 `ac1.<만든 시각>.<서명>` 은 세션 서명 키의 HMAC 으로 주인 계정 · 만든 시각 · 계정 번호 · 할 일 · 본 상태 · 그 상태가 된 시각을 묶는다 — 한 사람의 승인을 다른 사람이나 삭제에 다시 쓸 수 없다. 거절 · 정지는 비밀번호 없이 한 번에 바뀐다(출처 · 세션 · 상태의 견줌은 같다).
+- 결과(HTML): 바뀜 200 · 비밀값이나 요청을 backend 가 거절 502 · **모름 504**(답을 받지 못함 · 5xx — 바뀌었을 수 있다. 다시 보내지 않는다. 화면을 다시 열어 확인).
+- 로그: 한 번에 한 줄 `account-change:<결과> account=<주인 계정> action=<approve|reject|suspend|resume|delete|-> target=<계정 번호|-> from=<본 상태|->`. GitHub 이름 · 비밀번호 · 확인 값 · 비밀값 · backend 의 주소는 싣지 않는다.

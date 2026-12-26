@@ -22,6 +22,7 @@ describe("classifyPath — 기본 거절(허용 목록에 없는 모든 경로)"
     "/owner-mark", "/api/owner-mark", "/api/owner-mark/clear",
     "/alert-settings", "/api/alert-settings", "/api/alert-settings/test-send",
     "/api/alert-settings/monitors/add", "/api/alert-settings/monitors/edit", "/api/alert-settings/monitors/remove", "/api/alert-settings/revisions/restore",
+    "/accounts", "/api/accounts", "/api/accounts/change",
     "/trace", "/api/trace",
     "/traffic", "/api/traffic/stream",
     // 허용 경로와 비슷한 이름
