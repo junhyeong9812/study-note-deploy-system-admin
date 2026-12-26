@@ -14,7 +14,7 @@ import { hash } from "@node-rs/argon2";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/accounts/change/route";
 import {
-  ACCOUNT_SECRET_HEADER, APPROVED, CONFIGURED, FAKE_ACCOUNT_ADMIN_SECRET, PENDING, REJECTED, SUSPENDED, accountRow, createFakeAccountBackend,
+  ACCOUNT_SECRET_HEADER, APPROVED, CONFIGURED, FAKE_ACCOUNT_ADMIN_SECRET, PENDING, REJECTED, SUSPENDED, accountRow, createFakeAccountBackend, turnLoginOff,
   type FakeAccountBackend,
 } from "@/features/accounts/lib/accounts-test-fakes";
 import { SESSION_COOKIE_NAME, issueSessionToken } from "@/features/auth/lib/session";
@@ -364,10 +364,56 @@ it("비밀값이 맞지 않으면(읽기의 401) 그렇게 말하고 바꾸지 �
   expectNothingHappened();
 });
 
-it("로그인이 꺼져 있어도 바꾸기는 된다", async () => {
-  backend.list.login_available = false;
-  expect((await send(fieldsOf(PENDING, "pending", "reject"))).status).toBe(200);
-  expect(backend.changes()).toHaveLength(1);
+describe("로그인이 꺼져 있으면 바꾸지 않고 그 까닭을 말한다", () => {
+  function expectLoginOffPage({ status, html }: { status: number; html: string }) {
+    expect(status).toBe(409);
+    expect(html).toContain("로그인이 꺼져 있어 바꿀 수 없습니다");
+    expect(html).not.toMatch(/설정으로 허용한 계정|허용 목록에서 뺍|허용 목록에서 뺀/);
+  }
+
+  for (const [label, fields] of [...PASSWORD_CASES, ...DIRECT_CASES]) {
+    it(`${label} — 폼을 직접 보내도 409 · 비밀번호도 바꾸기도 없다`, async () => {
+      turnLoginOff(backend);
+      expectLoginOffPage(await send(fields));
+      expectNothingHappened();
+    });
+  }
+
+  it("허용 표시가 거짓이어도 보내지 않는다", async () => {
+    backend.list.login_available = false;
+    expectLoginOffPage(await send(fieldsOf(PENDING, "pending", "reject")));
+    expectNothingHappened();
+  });
+
+  it.each(PASSWORD_CASES)("%s — 열어 둔 확인 화면에서 눌러도 409", async (_label, fields) => {
+    const confirmation = await confirmationFor(fields);
+    turnLoginOff(backend);
+    expectLoginOffPage(await send({ ...fields, confirmation, password: FAKE_PASSWORD }));
+    expectNothingHappened();
+  });
+
+  it("다시 읽은 뒤 꺼져 backend 가 거절하면 한 번 더 읽어 까닭을 가른다 · 바꾸기는 다시 보내지 않는다", async () => {
+    backend.respond = (method) => {
+      if (method === "GET") return null;
+      turnLoginOff(backend);
+      return jsonBody({ success: false, error: { code: "allowed_by_configuration" } }, 409);
+    };
+    expectLoginOffPage(await send(fieldsOf(PENDING, "pending", "reject")));
+    expect(backend.calls.map((call) => call.method)).toEqual(["GET", "POST", "GET"]);
+  });
+
+  it("그때 읽지 못하면 둘 가운데 하나로 단정하지 않는다", async () => {
+    let refused = false;
+    backend.respond = (method) => {
+      if (method === "GET") return refused ? textResponse(leakyErrorBody(), 503) : null;
+      refused = true;
+      return jsonBody({ success: false, error: { code: "allowed_by_configuration" } }, 409);
+    };
+    const { status, html } = await send(fieldsOf(PENDING, "pending", "reject"));
+    expect(status).toBe(409);
+    expect(html).toContain("설정으로 허용한 계정이거나 로그인이 꺼져 있습니다");
+    expect(backend.changes()).toHaveLength(1);
+  });
 });
 
 describe("이름과 로그", () => {

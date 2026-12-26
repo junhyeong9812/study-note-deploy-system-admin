@@ -1,7 +1,7 @@
 /** 가입 신청 바꾸기의 서버 쪽 진입(POST /api/accounts/change) — 승인 · 거절 · 정지 · 정지 풀기 · 삭제. 폼은 스크립트 없이 보낸다(urlencoded).
  * 차례(앞 단계가 거절하면 뒤 단계의 호출이 없다 — 배포된 서버에서는 세션이 없으면 middleware 가 이보다 먼저 401):
  *   출처(403 JSON origin_rejected) → 세션(401 JSON) → 본문의 꼴(400) · 할 수 있는 바꿈인가(422) → 설정(503)
- *   → 목록을 서버가 다시 읽는다(읽지 못하면 바꾸지 않는다 — 503) → 그 계정이 있는가(404) · 설정으로 허용한 계정인가(409) · 화면이 본 상태 그대로인가(409)
+ *   → 목록을 서버가 다시 읽는다(읽지 못하면 바꾸지 않는다 — 503) → 로그인이 꺼져 있는가(409) · 그 계정이 있는가(404) · 설정으로 허용한 계정인가(409) · 화면이 본 상태 그대로인가(409)
  *   → 비밀번호를 묻는 일(needsPassword — 승인 · 정지 풀기 · 삭제)이면 두 걸음:
  *     ① 확인 값이 없으면 확인 화면 200(비밀번호가 함께 와도 보지 않는다)
  *     ② 확인 값(account-change-confirmation — 꼴 400 · 다른 것의 확인 값 409 · 5분 지남 410) → 비밀번호(로그인과 같은 흐름 — 빈 · 틀림 401 · 잠김 423 · 잦음 429,
@@ -10,7 +10,7 @@
  * 로그: 한 번에 한 줄 `account-change:<결과> account=<주인 계정> action=<일|-> target=<계정 번호|-> from=<본 상태|->`.
  *   GitHub 이름 · 비밀번호 · 확인 값 · 비밀값 · backend 의 주소는 로그에 싣지 않는다. */
 import "server-only";
-import { createAccountAdminClient, isAccountAdminConfigured, type AccountChangeResult } from "@/features/accounts/lib/account-admin-client";
+import { createAccountAdminClient, isAccountAdminConfigured, type AccountAdminClient, type AccountChangeResult } from "@/features/accounts/lib/account-admin-client";
 import { issueAccountConfirmation, verifyAccountConfirmation } from "@/features/accounts/lib/account-change-confirmation";
 import {
   ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUS_TITLES, blockConfiguredAccountText, githubLoginText, needsPassword,
@@ -93,7 +93,7 @@ function confirmationFormHtml(form: AccountChangeForm, confirmation: string): st
 }
 
 /** backend 의 답 → 응답. */
-function responseForChange(result: AccountChangeResult, subject: LogSubject, action: AccountAction, account: Account): Response {
+async function responseForChange(result: AccountChangeResult, subject: LogSubject, action: AccountAction, account: Account, client: AccountAdminClient): Promise<Response> {
   if (result.kind === "done") {
     logOutcome(subject, "done", "info");
     const { title, detail } = DONE_TEXTS[action];
@@ -107,7 +107,7 @@ function responseForChange(result: AccountChangeResult, subject: LogSubject, act
   logOutcome(subject, `rejected code=${result.code} status=${result.status}`);
   switch (result.code) {
     case "account_not_found": return notFoundPage();
-    case "allowed_by_configuration": return allowedByConfigurationPage(account.status);
+    case "allowed_by_configuration": return refusedByConfigurationPage(client, account.status);
     case "status_changed": return statusChangedPage();
     case "transition_not_allowed": return transitionNotAllowedPage();
     case "unauthorized":
@@ -126,6 +126,20 @@ function notFoundPage(): Response {
 
 function allowedByConfigurationPage(status: AccountStatus): Response {
   return resultPage(409, "설정으로 허용한 계정입니다", `허용 목록에 든 동안에는 여기서 바꾸거나 지울 수 없습니다. ${blockConfiguredAccountText(status)} 아무것도 바꾸지 않았습니다.`);
+}
+
+function loginUnavailablePage(): Response {
+  return resultPage(409, "로그인이 꺼져 있어 바꿀 수 없습니다",
+    "사이트의 로그인 설정이 비었거나 꼴이 틀리면 누가 주인인지 알 수 없어 승인 · 거절 · 정지 · 삭제를 모두 막습니다. backend 의 로그인 설정을 고친 뒤 다시 하세요. 아무것도 바꾸지 않았습니다.");
+}
+
+/** 다시 읽은 뒤에 backend 가 allowed_by_configuration 으로 거절한 때 — 허용 목록의 계정과 로그인이 꺼진 것이 같은 낱말이라 목록을 한 번 더 읽어 가른다. */
+async function refusedByConfigurationPage(client: AccountAdminClient, status: AccountStatus): Promise<Response> {
+  const latest = await client.list();
+  if (!latest.ok) {
+    return resultPage(409, "backend 의 설정 때문에 바꿀 수 없습니다", "설정으로 허용한 계정이거나 로그인이 꺼져 있습니다. 아무것도 바꾸지 않았습니다. 화면을 다시 열어 확인하세요.");
+  }
+  return latest.value.loginAvailable ? allowedByConfigurationPage(status) : loginUnavailablePage();
 }
 
 function statusChangedPage(): Response {
@@ -210,6 +224,10 @@ export async function accountChangeResponse(request: Request): Promise<Response>
       logOutcome(subject, `accounts_unreadable upstream=${current.reason}`);
       return resultPage(503, "지금 상태를 읽지 못해 바꿀 수 없습니다", `${current.reason === "unauthorized" ? ACCOUNT_SECRET_MISMATCH_TEXT : `backend: ${current.message}.`} 아무것도 바꾸지 않았습니다.`);
     }
+    if (!current.value.loginAvailable) {
+      logOutcome(subject, "login_unavailable");
+      return loginUnavailablePage();
+    }
     const account = current.value.accounts.find((each) => each.id === form.accountId);
     if (account === undefined) {
       logOutcome(subject, "account_not_found");
@@ -229,6 +247,6 @@ export async function accountChangeResponse(request: Request): Promise<Response>
     }
     const { to } = ACCOUNT_ACTIONS[form.action];
     const result = to === null ? await client.remove(account.id, form.from) : await client.changeStatus(account.id, form.from, to);
-    return responseForChange(result, subject, form.action, account);
+    return responseForChange(result, subject, form.action, account, client);
   });
 }

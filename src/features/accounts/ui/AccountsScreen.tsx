@@ -40,7 +40,7 @@ function AccountActions({ account, name }: { account: Account; name: string }) {
   );
 }
 
-function AccountRow({ account }: { account: Account }) {
+function AccountRow({ account, loginAvailable }: { account: Account; loginAvailable: boolean }) {
   const name = githubLoginText(account.githubLogin);
   const href = githubProfileHref(account.githubLogin);
   const lastLogin = lastLoginText(account);
@@ -57,9 +57,8 @@ function AccountRow({ account }: { account: Account }) {
         {account.statusChangedAt !== null && <p className={styles.meta}>{`상태를 바꾼 때 ${formatKoreanTime(account.statusChangedAt)}`}</p>}
         {lastLogin !== null && <p className={styles.meta}>{lastLogin}</p>}
       </div>
-      {account.allowedByConfiguration
-        ? <p className={styles.meta}>{blockConfiguredAccountText(account.status)}</p>
-        : <AccountActions account={account} name={name} />}
+      {account.allowedByConfiguration && <p className={styles.meta}>{blockConfiguredAccountText(account.status)}</p>}
+      {!account.allowedByConfiguration && loginAvailable && <AccountActions account={account} name={name} />}
     </li>
   );
 }
@@ -76,18 +75,18 @@ function AccountListBody({ list }: { list: AccountList }) {
         <strong>{intakeText(list)}</strong>
         <span className={styles.meta}>{`대기 ${list.pendingCount}명 · 상한 ${list.pendingLimit}명`}</span>
       </p>
-      {!list.loginAvailable && <p className={styles.failure} role="status">로그인이 꺼져 있습니다. 승인한 사람도 지금은 로그인할 수 없습니다.</p>}
+      {!list.loginAvailable && <p className={styles.failure} role="status">로그인이 꺼져 있습니다. 승인한 사람도 지금은 로그인할 수 없습니다. 로그인 설정을 고칠 때까지 승인 · 거절 · 정지 · 삭제를 할 수 없습니다.</p>}
       {list.truncated && <p className={styles.failure} role="status">계정이 많아 일부만 보입니다. 기다리는 신청은 모두 보입니다.</p>}
       {list.accounts.length === 0 ? <p className={parts.empty}>아직 신청이 없습니다.</p> : (
         <>
-          <p className={styles.meta}>승인 · 정지 풀기 · 삭제는 다음 화면에서 비밀번호를 다시 확인합니다. 거절과 정지는 곧바로 바뀝니다.</p>
+          {list.loginAvailable && <p className={styles.meta}>승인 · 정지 풀기 · 삭제는 다음 화면에서 비밀번호를 다시 확인합니다. 거절과 정지는 곧바로 바뀝니다.</p>}
           {ACCOUNT_STATUSES.map((status) => {
             const accounts = list.accounts.filter((account) => groupOf(account) === status);
             return (
               <section key={status} className={styles.section} aria-labelledby={`accounts-${status}-title`}>
                 <h2 className={styles.sectionTitle} id={`accounts-${status}-title`}>{`${ACCOUNT_STATUS_TITLES[status]} ${accounts.length}`}</h2>
                 {accounts.length === 0 ? <p className={styles.meta}>{EMPTY_TEXTS[status]}</p>
-                  : <ul className={styles.accounts}>{accounts.map((account) => <AccountRow key={account.id} account={account} />)}</ul>}
+                  : <ul className={styles.accounts}>{accounts.map((account) => <AccountRow key={account.id} account={account} loginAvailable={list.loginAvailable} />)}</ul>}
               </section>
             );
           })}

@@ -38,6 +38,12 @@ export function defaultAccountRows(): FakeAccountRow[] {
   ];
 }
 
+/** 로그인이 꺼진 backend — 허용 목록을 읽지 못해 모든 계정을 allowed_by_configuration 으로 낸다. */
+export function turnLoginOff(backend: FakeAccountBackend) {
+  backend.list.login_available = false;
+  for (const row of backend.rows) row.allowed_by_configuration = true;
+}
+
 export interface RecordedAccountCall { method: string; path: string; headers: Headers; body: unknown }
 
 export interface FakeAccountBackend {

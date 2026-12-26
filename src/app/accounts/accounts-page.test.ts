@@ -12,7 +12,8 @@ vi.mock("next/navigation", () => ({ redirect: (location: string) => { throw new 
 import AccountsPage from "@/app/accounts/page";
 import { GET } from "@/app/api/accounts/route";
 import {
-  APPROVED, CONFIGURED, FAKE_ACCOUNT_ADMIN_SECRET, PENDING, REJECTED, SUSPENDED, accountRow, createFakeAccountBackend, type FakeAccountBackend,
+  APPROVED, CONFIGURED, FAKE_ACCOUNT_ADMIN_SECRET, PENDING, REJECTED, SUSPENDED, accountRow, createFakeAccountBackend, turnLoginOff,
+  type FakeAccountBackend,
 } from "@/features/accounts/lib/accounts-test-fakes";
 import { ADMIN_SCREENS } from "@/features/admin-shell/ui/admin-screens";
 import { SESSION_COOKIE_NAME, issueSessionToken } from "@/features/auth/lib/session";
@@ -122,7 +123,6 @@ describe("목록", () => {
   it.each([
     ["상한 0", { pending_limit: 0 }, "<strong>신청을 받지 않는 중</strong>"],
     ["가득 참", { pending_count: 50 }, "대기가 가득 차"],
-    ["로그인 꺼짐", { login_available: false }, "로그인이 꺼져 있습니다"],
     ["잘린 목록", { truncated: true }, "일부만 보입니다"],
   ])("%s → %s", async (_label, overrides, text) => {
     Object.assign(backend.list, overrides);
@@ -130,6 +130,34 @@ describe("목록", () => {
     expect(html).toContain(text);
     expect(buttonsOf(html, PENDING), "목록과 단추는 그대로").toEqual(["approve", "reject", "delete"]);
     if (!("truncated" in overrides)) expect(html).not.toContain("신청을 받는 중");
+  });
+
+  it("로그인이 꺼짐 → 실제 상태의 묶음에 그대로 · '설정으로 허용' 없음 · 단추 없음 · 바꿀 수 없다고 말한다", async () => {
+    turnLoginOff(backend);
+    const html = await render();
+    for (const [status, login] of [["pending", "octo-pending"], ["approved", "octo-approved"], ["rejected", "octo-rejected"], ["suspended", "octo-suspended"], ["pending", "octo-owner"]]) {
+      expect(section(html, status), login).toContain(login);
+    }
+    expect(section(html, "approved")).not.toMatch(/octo-(pending|rejected|suspended|owner)/);
+    expect(html).not.toMatch(/설정으로 허용|허용 목록에서/);
+    expect(html).not.toMatch(/<form[^>]*accounts|name="action"|비밀번호를 다시 확인합니다/);
+    expect(html).toContain("로그인이 꺼져 있습니다");
+    expect(html).toContain("로그인 설정을 고칠 때까지 승인 · 거절 · 정지 · 삭제를 할 수 없습니다");
+    expect(html).not.toContain("신청을 받는 중");
+  });
+
+  it("로그인이 꺼짐 — 허용 표시가 거짓인 계정에도 단추가 없다", async () => {
+    backend.list.login_available = false;
+    const html = await render();
+    for (const accountId of [PENDING, APPROVED, REJECTED, SUSPENDED, CONFIGURED]) expect(buttonsOf(html, accountId)).toBeNull();
+  });
+
+  it.each([["pending", null], ["rejected", null], ["approved", "아직 로그인하지 않음"], ["suspended", "아직 로그인하지 않음"]])("로그인이 꺼짐 · %s 의 마지막 로그인은 실제 상태의 규칙", async (status, text) => {
+    backend.rows = [accountRow({ status })];
+    turnLoginOff(backend);
+    const html = await render();
+    expect(html).not.toContain("마지막 로그인");
+    expect(html.includes("아직 로그인하지 않음")).toBe(text !== null);
   });
 
   it("빈 목록 → '아직 신청이 없습니다'", async () => {

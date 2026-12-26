@@ -54,16 +54,17 @@ function lastLoginOf(status: AccountStatus, appliedAt: string, lastLoginAt: stri
   return status === "pending" || status === "rejected" || lastLoginAt === appliedAt ? null : lastLoginAt;
 }
 
-function accountOf(value: unknown): Account | null {
+function accountOf(value: unknown, loginAvailable: boolean): Account | null {
   if (!isRecord(value)) return null;
   const {
     id, github_id: githubId, github_login: githubLogin, applied_at: appliedAt, status_changed_at: statusChangedAt, last_login_at: lastLoginAt,
-    allowed_by_configuration: allowedByConfiguration,
+    allowed_by_configuration: allowedByConfigurationValue,
   } = value;
   const status = ACCOUNT_STATUSES.find((each) => each === value.status);
   if (!isAccountNumber(id) || !isAccountNumber(githubId) || (githubLogin !== null && typeof githubLogin !== "string") || status === undefined
     || typeof appliedAt !== "string" || (statusChangedAt !== null && typeof statusChangedAt !== "string") || typeof lastLoginAt !== "string"
-    || typeof allowedByConfiguration !== "boolean") return null;
+    || typeof allowedByConfigurationValue !== "boolean") return null;
+  const allowedByConfiguration = loginAvailable && allowedByConfigurationValue;
   return {
     id, githubId, githubLogin, status, appliedAt, statusChangedAt,
     lastLoginAt: lastLoginOf(status, appliedAt, lastLoginAt, allowedByConfiguration), allowedByConfiguration,
@@ -75,7 +76,7 @@ function accountListOf(data: Record<string, unknown> | undefined): AccountList |
     || typeof data.login_available !== "boolean" || typeof data.truncated !== "boolean") return null;
   const accounts: Account[] = [];
   for (const row of data.accounts) {
-    const account = accountOf(row);
+    const account = accountOf(row, data.login_available);
     if (account === null) return null;
     accounts.push(account);
   }
@@ -129,7 +130,7 @@ export function createAccountAdminClient(options: AccountAdminClientOptions): Ac
     },
     changeStatus(accountId, from, to) {
       return send("POST", upstreamUrl(options.baseUrl, `${INTERNAL_ACCOUNTS_PATH}/${accountId}/status`), JSON.stringify({ from, to }), (data) => {
-        const account = accountOf(data.account);
+        const account = accountOf(data.account, true);
         return account !== null && account.id === accountId && account.status === to;
       });
     },

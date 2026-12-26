@@ -22,6 +22,7 @@ export interface Account {
   statusChangedAt: string | null;
   /** 로그인한 때를 모르면 null — backend 는 신청할 때 이 값을 신청 시각으로 채운다. 설정으로 허용한 계정은 첫 로그인 때 줄이 생기므로 같아도 로그인한 때다. */
   lastLoginAt: string | null;
+  /** 설정의 허용 목록에 있다고 아는 계정만 true — 로그인이 꺼져 있으면 backend 가 모두 true 로 내므로(누가 주인인지 모른다) 읽을 때 false 로 둔다. */
   allowedByConfiguration: boolean;
 }
 
@@ -31,6 +32,7 @@ export interface AccountList {
   pendingCount: number;
   /** 0 이면 신청을 받지 않는다 */
   pendingLimit: number;
+  /** 거짓이면 backend 가 바꾸기와 삭제를 모두 거절한다 */
   loginAvailable: boolean;
   truncated: boolean;
 }
