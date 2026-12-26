@@ -38,6 +38,9 @@ export interface ServerConfig {
   ownerCookieSecret: string;
   /** 주인 표시 쿠키의 Domain — 어드민과 사이트가 함께 속한 상위 도메인. **선택**(앞뒤 공백은 다듬는다). */
   ownerCookieDomain: string;
+  /** backend 의 가입 관리 API 비밀값(X-Account-Admin-Secret — 가입 신청 화면과 바꾸기) — **선택**: 비면 그 화면이 "설정 없음"이고 바꾸기는 503.
+   * backend 의 것과 같은 값. 머리글로만 싣고 로그 · 응답 · 오류 문구에 내지 않는다. */
+  accountAdminSecret: string;
   /** llm 래퍼의 주소(통신 지도의 의존의 선 — GET /health) — **선택**: 비면 llm 의 선은 "설정 없음"(부르지 않는다). */
   llmUrl: string;
   serverName: string;
@@ -72,6 +75,7 @@ export function readServerConfig(): ServerConfig {
     claudeRunnerCallSecret: environmentValue("CLAUDE_RUNNER_SECRET"),
     ownerCookieSecret: process.env.OWNER_COOKIE_SECRET ?? "",
     ownerCookieDomain: environmentValue("OWNER_COOKIE_DOMAIN"),
+    accountAdminSecret: environmentValue("ACCOUNT_ADMIN_SECRET"),
     llmUrl: environmentValue("LLM_URL"),
     serverName: environmentValue("SERVER_NAME") || "admin",
   };

@@ -60,7 +60,7 @@ function logOutcome(subject: LogSubject, outcome: string, level: "info" | "warni
 }
 
 /** 매체 종류가 정확히 urlencoded(뒤의 ; 매개변수는 허용 · 접두 일치는 거절)이고 4KB · UTF-8 안이면 그 칸, 아니면 null. */
-async function readLimitsFields(request: Request): Promise<URLSearchParams | null> {
+export async function readLimitsFields(request: Request): Promise<URLSearchParams | null> {
   if ((request.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase() !== FORM_MEDIA_TYPE) {
     request.body?.cancel().catch(() => undefined);
     return null;
