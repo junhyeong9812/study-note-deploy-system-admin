@@ -20,7 +20,7 @@ export interface Account {
   status: AccountStatus;
   appliedAt: string;
   statusChangedAt: string | null;
-  /** 신청만 했거나 거절된 계정이면 null — backend 의 값은 신청 시각과 같아 로그인한 때가 아니다. */
+  /** 로그인한 때를 모르면 null — backend 는 신청할 때 이 값을 신청 시각으로 채운다. 설정으로 허용한 계정은 첫 로그인 때 줄이 생기므로 같아도 로그인한 때다. */
   lastLoginAt: string | null;
   allowedByConfiguration: boolean;
 }
@@ -60,6 +60,13 @@ export function needsPassword(action: AccountAction): boolean {
 
 export function actionsFor(status: AccountStatus): AccountAction[] {
   return (Object.keys(ACCOUNT_ACTIONS) as AccountAction[]).filter((action) => ACCOUNT_ACTIONS[action].from.includes(status));
+}
+
+/** 설정으로 허용한 계정을 막는 법 — 이미 승인된 계정은 허용 목록에서 빼도 승인이 남아 계속 쓴다. */
+export function blockConfiguredAccountText(status: AccountStatus): string {
+  return status === "approved"
+    ? "승인도 된 계정이라 허용 목록에서 빼도 계속 쓸 수 있습니다. 막으려면 backend 설정의 허용 목록에서 뺀 뒤 이 화면에서 정지합니다."
+    : "막으려면 backend 설정의 허용 목록에서 뺍니다.";
 }
 
 const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9-]{1,39}$/;

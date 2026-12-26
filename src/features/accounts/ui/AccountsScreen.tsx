@@ -1,7 +1,8 @@
 /** 가입 신청 화면 — 받은 값만 그린다(서버 컴포넌트 · 스크립트 없음). 단추는 계정마다 폼 하나이고, 누른 단추의 이름이 할 일이다.
  * 폼에는 계정 번호와 화면이 본 상태만 싣는다 — 이름은 서버가 바꾸기 직전에 다시 읽는다. */
 import {
-  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUSES, ACCOUNT_STATUS_TITLES, actionsFor, githubLoginText, githubProfileHref,
+  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUSES, ACCOUNT_STATUS_TITLES, actionsFor, blockConfiguredAccountText,
+  githubLoginText, githubProfileHref,
   type Account, type AccountList, type AccountStatus,
 } from "@/features/accounts/lib/accounts";
 import styles from "@/features/accounts/ui/AccountsScreen.module.css";
@@ -16,6 +17,12 @@ const EMPTY_TEXTS: Readonly<Record<AccountStatus, string>> = {
 /** 설정으로 허용한 계정은 상태가 무엇이든 지금 쓸 수 있으므로 "이용 중"에 둔다. */
 function groupOf(account: Account): AccountStatus {
   return account.allowedByConfiguration ? "approved" : account.status;
+}
+
+/** 마지막 로그인의 글 — 신청만 했거나 거절된 계정은 로그인할 수 없으므로 말하지 않는다(null). */
+function lastLoginText(account: Account): string | null {
+  if (account.lastLoginAt !== null) return `마지막 로그인 ${formatKoreanTime(account.lastLoginAt)}`;
+  return account.status === "approved" || account.status === "suspended" ? "아직 로그인하지 않음" : null;
 }
 
 function AccountActions({ account, name }: { account: Account; name: string }) {
@@ -36,6 +43,7 @@ function AccountActions({ account, name }: { account: Account; name: string }) {
 function AccountRow({ account }: { account: Account }) {
   const name = githubLoginText(account.githubLogin);
   const href = githubProfileHref(account.githubLogin);
+  const lastLogin = lastLoginText(account);
   return (
     <li className={styles.account}>
       <div className={styles.about}>
@@ -47,10 +55,10 @@ function AccountRow({ account }: { account: Account }) {
         </p>
         <p className={styles.meta}>{`GitHub 번호 ${account.githubId} · 신청 ${formatKoreanTime(account.appliedAt)}`}</p>
         {account.statusChangedAt !== null && <p className={styles.meta}>{`상태를 바꾼 때 ${formatKoreanTime(account.statusChangedAt)}`}</p>}
-        {account.lastLoginAt !== null && <p className={styles.meta}>{`마지막 로그인 ${formatKoreanTime(account.lastLoginAt)}`}</p>}
+        {lastLogin !== null && <p className={styles.meta}>{lastLogin}</p>}
       </div>
       {account.allowedByConfiguration
-        ? <p className={styles.meta}>막으려면 backend 설정의 허용 목록에서 뺍니다.</p>
+        ? <p className={styles.meta}>{blockConfiguredAccountText(account.status)}</p>
         : <AccountActions account={account} name={name} />}
     </li>
   );

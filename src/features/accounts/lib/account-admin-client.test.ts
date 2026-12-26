@@ -15,9 +15,9 @@ const listOf = (data: unknown) => clientOf(() => jsonBody({ success: true, data 
 
 describe("list", () => {
   it("아는 칸만 옮긴다 · 신청 · 거절의 마지막 로그인은 옮기지 않는다", async () => {
-    const accounts = [accountRow({ github_login: null }), accountRow({ id: 2, status: "rejected" }), accountRow({ id: 3, status: "approved" }), accountRow({ id: 4, status: "suspended" })];
+    const accounts = [accountRow({ github_login: null }), accountRow({ id: 2, status: "rejected" }), accountRow({ id: 3, status: "approved", last_login_at: "2026-12-25T03:00:00Z" }), accountRow({ id: 4, status: "suspended", last_login_at: "2026-12-25T04:00:00Z" })];
     const list = okValue(await listOf({ ...LIST, accounts, secret: "x" }));
-    expect(list.accounts.map((account) => account.lastLoginAt)).toEqual([null, null, "2026-12-25T01:00:00Z", "2026-12-25T01:00:00Z"]);
+    expect(list.accounts.map((account) => account.lastLoginAt)).toEqual([null, null, "2026-12-25T03:00:00Z", "2026-12-25T04:00:00Z"]);
     expect(list).not.toHaveProperty("secret");
     expect(list.accounts[0]).toEqual({
       id: 11, githubId: 900011, githubLogin: null, status: "pending", appliedAt: "2026-12-25T01:00:00Z", statusChangedAt: null, lastLoginAt: null, allowedByConfiguration: false,

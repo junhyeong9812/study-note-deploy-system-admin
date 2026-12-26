@@ -183,7 +183,7 @@ describe("바꾸기 직전에 다시 읽는다", () => {
       backend.rows.find((row) => row.id === accountId)!.status = "rejected";
       const { status, html } = await send(fields);
       expect(status).toBe(409);
-      expect(html).toContain("그사이 상태가 바뀌었습니다");
+      expect(html).toContain("방금 누른 것이 이미 처리됐을 수 있습니다");
       expectNothingHappened();
     });
 
@@ -203,6 +203,30 @@ describe("바꾸기 직전에 다시 읽는다", () => {
       expectNothingHappened();
     });
   }
+
+  it.each([
+    ["거절을", fieldsOf(PENDING, "pending", "reject"), 409], ["삭제를", fieldsOf(PENDING, "pending", "delete"), 404],
+  ])("%s 두 번 누르면 둘째는 '이미 처리됐을 수 있다'고 말하고 다시 바꾸지 않는다", async (_label, fields, status) => {
+    const sent = fields.action === "delete" ? { ...fields, confirmation: await confirmationFor(fields), password: FAKE_PASSWORD } : fields;
+    expect((await send(sent)).status).toBe(200);
+    const second = await send(sent);
+    expect(second.status).toBe(status);
+    expect(second.html).toContain("이 요청으로는 바꾸지 않았습니다. 방금 누른 것이 이미 처리됐을 수 있습니다. 화면을 다시 열어 확인하세요.");
+    expect(second.html).not.toContain("그사이");
+    expect(backend.changes()).toHaveLength(1);
+  });
+
+  it.each([
+    ["다시 읽은 목록에서", "list"], ["backend 가 거절해서", "backend"],
+  ])("설정으로 허용한 계정(%s) — 승인된 계정은 '뺀 뒤 정지', 아니면 '뺍니다'", async (_label, source) => {
+    for (const [accountId, from, action, text] of [[APPROVED, "approved", "suspend", "허용 목록에서 뺀 뒤 이 화면에서 정지합니다"], [PENDING, "pending", "reject", "허용 목록에서 뺍니다"]] as const) {
+      if (source === "list") backend.rows.find((row) => row.id === accountId)!.allowed_by_configuration = true;
+      else backend.respond = (method) => (method === "GET" ? null : jsonBody({ success: false, error: { code: "allowed_by_configuration" } }, 409));
+      const { status, html } = await send(fieldsOf(accountId, from, action));
+      expect(status).toBe(409);
+      expect(html).toContain(text);
+    }
+  });
 
   it("확인 화면을 본 뒤 바뀌어도 비밀번호를 보지 않고 409", async () => {
     const fields = fieldsOf(PENDING, "pending", "approve");

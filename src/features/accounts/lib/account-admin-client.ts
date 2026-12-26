@@ -48,6 +48,12 @@ function isAccountNumber(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
+/** 로그인한 때 — 설정으로 허용한 계정이 아니면 신청만 했거나 거절된 계정과, 신청 시각 그대로인 값은 로그인한 때가 아니다. */
+function lastLoginOf(status: AccountStatus, appliedAt: string, lastLoginAt: string, allowedByConfiguration: boolean): string | null {
+  if (allowedByConfiguration) return lastLoginAt;
+  return status === "pending" || status === "rejected" || lastLoginAt === appliedAt ? null : lastLoginAt;
+}
+
 function accountOf(value: unknown): Account | null {
   if (!isRecord(value)) return null;
   const {
@@ -60,7 +66,7 @@ function accountOf(value: unknown): Account | null {
     || typeof allowedByConfiguration !== "boolean") return null;
   return {
     id, githubId, githubLogin, status, appliedAt, statusChangedAt,
-    lastLoginAt: status === "pending" || status === "rejected" ? null : lastLoginAt, allowedByConfiguration,
+    lastLoginAt: lastLoginOf(status, appliedAt, lastLoginAt, allowedByConfiguration), allowedByConfiguration,
   };
 }
 

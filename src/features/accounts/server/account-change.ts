@@ -13,8 +13,8 @@ import "server-only";
 import { createAccountAdminClient, isAccountAdminConfigured, type AccountChangeResult } from "@/features/accounts/lib/account-admin-client";
 import { issueAccountConfirmation, verifyAccountConfirmation } from "@/features/accounts/lib/account-change-confirmation";
 import {
-  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUS_TITLES, githubLoginText, needsPassword, parseAccountChangeForm,
-  type Account, type AccountAction, type AccountChangeForm,
+  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUS_TITLES, blockConfiguredAccountText, githubLoginText, needsPassword,
+  parseAccountChangeForm, type Account, type AccountAction, type AccountChangeForm, type AccountStatus,
 } from "@/features/accounts/lib/accounts";
 import { clientIpOrUnknown } from "@/features/auth/lib/client-ip";
 import { isAllowedOrigin } from "@/features/auth/lib/origin";
@@ -107,7 +107,7 @@ function responseForChange(result: AccountChangeResult, subject: LogSubject, act
   logOutcome(subject, `rejected code=${result.code} status=${result.status}`);
   switch (result.code) {
     case "account_not_found": return notFoundPage();
-    case "allowed_by_configuration": return allowedByConfigurationPage();
+    case "allowed_by_configuration": return allowedByConfigurationPage(account.status);
     case "status_changed": return statusChangedPage();
     case "transition_not_allowed": return transitionNotAllowedPage();
     case "unauthorized":
@@ -117,16 +117,19 @@ function responseForChange(result: AccountChangeResult, subject: LogSubject, act
   }
 }
 
+/** 단추를 두 번 누르면 브라우저는 둘째 응답만 보일 수 있다 — 첫 요청이 바꾼 것을 남이 바꾼 것처럼 말하지 않는다. */
+const MAYBE_ALREADY_DONE_TEXT = "이 요청으로는 바꾸지 않았습니다. 방금 누른 것이 이미 처리됐을 수 있습니다. 화면을 다시 열어 확인하세요.";
+
 function notFoundPage(): Response {
-  return resultPage(404, "그 계정이 없습니다", "그사이 탈퇴했거나 지워졌을 수 있습니다. 아무것도 바꾸지 않았습니다.");
+  return resultPage(404, "그 계정이 없습니다", MAYBE_ALREADY_DONE_TEXT);
 }
 
-function allowedByConfigurationPage(): Response {
-  return resultPage(409, "설정으로 허용한 계정입니다", "backend 설정의 허용 목록에 든 계정은 여기서 바꾸거나 지울 수 없습니다. 막으려면 설정에서 빼세요. 아무것도 바꾸지 않았습니다.");
+function allowedByConfigurationPage(status: AccountStatus): Response {
+  return resultPage(409, "설정으로 허용한 계정입니다", `허용 목록에 든 동안에는 여기서 바꾸거나 지울 수 없습니다. ${blockConfiguredAccountText(status)} 아무것도 바꾸지 않았습니다.`);
 }
 
 function statusChangedPage(): Response {
-  return resultPage(409, "그사이 상태가 바뀌었습니다", "화면을 연 뒤 이 계정의 상태가 달라졌습니다. 아무것도 바꾸지 않았습니다 — 화면을 다시 열어 지금 상태를 확인하세요.");
+  return resultPage(409, "지금 상태가 화면에서 본 것과 다릅니다", MAYBE_ALREADY_DONE_TEXT);
 }
 
 function transitionNotAllowedPage(): Response {
@@ -214,7 +217,7 @@ export async function accountChangeResponse(request: Request): Promise<Response>
     }
     if (account.allowedByConfiguration) {
       logOutcome(subject, "allowed_by_configuration");
-      return allowedByConfigurationPage();
+      return allowedByConfigurationPage(account.status);
     }
     if (account.status !== form.from) {
       logOutcome(subject, "status_changed");

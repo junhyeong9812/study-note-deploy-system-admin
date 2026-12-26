@@ -92,6 +92,27 @@ describe("목록", () => {
     expect(html).toContain("신청을 받는 중");
   });
 
+  it.each(["approved", "suspended"])("%s 인데 마지막 로그인이 신청 시각과 같으면 '아직 로그인하지 않음'", async (status) => {
+    backend.rows = [accountRow({ status })];
+    const html = await render();
+    expect(html).toContain("아직 로그인하지 않음");
+    expect(html).not.toContain("마지막 로그인");
+  });
+
+  it.each(["pending", "rejected"])("%s 는 로그인에 대해 말하지 않는다", async (status) => {
+    backend.rows = [accountRow({ status })];
+    expect(await render()).not.toMatch(/마지막 로그인|아직 로그인하지 않음/);
+  });
+
+  it.each(["pending", "approved", "rejected", "suspended"])("설정으로 허용한 계정(%s)은 신청 시각과 같아도 마지막 로그인을 보인다 · 막는 법은 승인된 때만 '뺀 뒤 정지'", async (status) => {
+    backend.rows = [accountRow({ status, allowed_by_configuration: true })];
+    const html = await render();
+    expect(html).toContain("마지막 로그인 2026-12-25 10:00:00");
+    expect(html).not.toContain("아직 로그인하지 않음");
+    expect(html.includes("허용 목록에서 뺀 뒤 이 화면에서 정지합니다")).toBe(status === "approved");
+    expect(html.includes("허용 목록에서 뺍니다")).toBe(status !== "approved");
+  });
+
   it("스크립트 · 비밀번호 칸 · 비밀값 · backend 의 주소가 없다", async () => {
     const html = await render();
     expect(html).not.toContain("type=\"password\"");
