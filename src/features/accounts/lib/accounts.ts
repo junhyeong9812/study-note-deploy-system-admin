@@ -9,6 +9,9 @@ export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
 export const ACCOUNT_STATUS_TITLES: Readonly<Record<AccountStatus, string>> = { pending: "신청", approved: "이용 중", rejected: "거절", suspended: "정지" };
 
+/** backend 의 401 — 비었거나 짧거나 다른 값을 backend 가 가르지 않는다. */
+export const ACCOUNT_SECRET_MISMATCH_TEXT = "backend 와 비밀값이 맞지 않습니다. 두 서버의 ACCOUNT_ADMIN_SECRET 이 같은 값이고 32바이트 이상인지 확인하세요.";
+
 export interface Account {
   id: number;
   githubId: number;
@@ -55,10 +58,8 @@ export function needsPassword(action: AccountAction): boolean {
   return to === "approved" || to === null;
 }
 
-/** 그 계정에 보일 단추 — 설정으로 허용한 계정은 설정에서만 뺀다(없음). */
-export function actionsFor(account: Account): AccountAction[] {
-  if (account.allowedByConfiguration) return [];
-  return (Object.keys(ACCOUNT_ACTIONS) as AccountAction[]).filter((action) => ACCOUNT_ACTIONS[action].from.includes(account.status));
+export function actionsFor(status: AccountStatus): AccountAction[] {
+  return (Object.keys(ACCOUNT_ACTIONS) as AccountAction[]).filter((action) => ACCOUNT_ACTIONS[action].from.includes(status));
 }
 
 const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9-]{1,39}$/;

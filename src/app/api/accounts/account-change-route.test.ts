@@ -332,6 +332,20 @@ describe("backend 의 답", () => {
   });
 });
 
+it("비밀값이 맞지 않으면(읽기의 401) 그렇게 말하고 바꾸지 않는다", async () => {
+  backend.respond = () => textResponse(leakyErrorBody(), 401);
+  const { status, html } = await send(fieldsOf(PENDING, "pending", "reject"));
+  expect(status).toBe(503);
+  expect(html).toContain("비밀값이 맞지 않습니다");
+  expectNothingHappened();
+});
+
+it("로그인이 꺼져 있어도 바꾸기는 된다", async () => {
+  backend.list.login_available = false;
+  expect((await send(fieldsOf(PENDING, "pending", "reject"))).status).toBe(200);
+  expect(backend.changes()).toHaveLength(1);
+});
+
 describe("이름과 로그", () => {
   it("이름은 확인 · 결과 화면에서 이스케이프하고 로그에는 없다", async () => {
     backend.rows[0].github_login = "<img src=x>\u202Ename-marker";

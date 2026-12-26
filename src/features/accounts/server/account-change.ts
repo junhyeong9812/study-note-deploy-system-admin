@@ -13,7 +13,7 @@ import "server-only";
 import { createAccountAdminClient, isAccountAdminConfigured, type AccountChangeResult } from "@/features/accounts/lib/account-admin-client";
 import { issueAccountConfirmation, verifyAccountConfirmation } from "@/features/accounts/lib/account-change-confirmation";
 import {
-  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_STATUS_TITLES, githubLoginText, needsPassword, parseAccountChangeForm,
+  ACCOUNTS_PATH, ACCOUNT_ACTIONS, ACCOUNT_CHANGE_ACTION, ACCOUNT_SECRET_MISMATCH_TEXT, ACCOUNT_STATUS_TITLES, githubLoginText, needsPassword, parseAccountChangeForm,
   type Account, type AccountAction, type AccountChangeForm,
 } from "@/features/accounts/lib/accounts";
 import { clientIpOrUnknown } from "@/features/auth/lib/client-ip";
@@ -111,7 +111,7 @@ function responseForChange(result: AccountChangeResult, subject: LogSubject, act
     case "status_changed": return statusChangedPage();
     case "transition_not_allowed": return transitionNotAllowedPage();
     case "unauthorized":
-      return resultPage(502, "바꾸지 못했습니다", "backend 가 어드민의 비밀값을 받지 않았습니다. 두 서버의 ACCOUNT_ADMIN_SECRET 이 같은 값이고 32바이트 이상인지 확인하세요.");
+      return resultPage(502, "바꾸지 못했습니다", ACCOUNT_SECRET_MISMATCH_TEXT);
     default:
       return resultPage(502, "바꾸지 못했습니다", `backend 가 요청을 거절했습니다 (HTTP ${result.status}). backend 의 판과 어드민의 판이 맞는지 확인하세요.`);
   }
@@ -205,7 +205,7 @@ export async function accountChangeResponse(request: Request): Promise<Response>
     const current = await client.list();
     if (!current.ok) {
       logOutcome(subject, `accounts_unreadable upstream=${current.reason}`);
-      return resultPage(503, "지금 상태를 읽지 못해 바꿀 수 없습니다", `backend: ${current.message}. 아무것도 바꾸지 않았습니다.`);
+      return resultPage(503, "지금 상태를 읽지 못해 바꿀 수 없습니다", `${current.reason === "unauthorized" ? ACCOUNT_SECRET_MISMATCH_TEXT : `backend: ${current.message}.`} 아무것도 바꾸지 않았습니다.`);
     }
     const account = current.value.accounts.find((each) => each.id === form.accountId);
     if (account === undefined) {

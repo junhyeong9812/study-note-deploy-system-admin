@@ -99,14 +99,15 @@ describe("목록", () => {
   });
 
   it.each([
-    ["상한 0", { pending_limit: 0 }, "신청을 받지 않는 중"],
+    ["상한 0", { pending_limit: 0 }, "<strong>신청을 받지 않는 중</strong>"],
     ["가득 참", { pending_count: 50 }, "대기가 가득 차"],
-    ["로그인 꺼짐", { login_available: false }, "승인한 사람도 지금은 로그인할 수 없습니다"],
+    ["로그인 꺼짐", { login_available: false }, "로그인이 꺼져 있습니다"],
     ["잘린 목록", { truncated: true }, "일부만 보입니다"],
   ])("%s → %s", async (_label, overrides, text) => {
     Object.assign(backend.list, overrides);
     const html = await render();
     expect(html).toContain(text);
+    expect(buttonsOf(html, PENDING), "목록과 단추는 그대로").toEqual(["approve", "reject", "delete"]);
     if (!("truncated" in overrides)) expect(html).not.toContain("신청을 받는 중");
   });
 
@@ -146,7 +147,7 @@ describe("읽지 못함", () => {
 
   it.each([
     ["닿지 않음", () => { throw leakyNetworkError(); }, "닿지 않음"],
-    ["비밀값 거절", () => textResponse(leakyErrorBody(), 401), "비밀값 거절됨"],
+    ["비밀값 거절", () => textResponse(leakyErrorBody(), 401), "backend 와 비밀값이 맞지 않습니다"],
     ["DB 오류", () => jsonBody({ success: false, error: { code: "storage_unavailable" } }, 503), "서버 일시 장애"],
   ])("%s → 고정 사유만 · 빈 목록으로 보이지 않는다 · 로그 1줄", async (_label, respond, text) => {
     backend.respond = respond;
