@@ -50,8 +50,8 @@ function codeIn<Reason extends AnalysisRunFailureReason>(code: string | null, re
   return code !== null && (reasons as readonly string[]).includes(code) ? (code as Reason) : otherwise;
 }
 
-/** 200 이 아닌 상태 → 고정 낱말(본문의 code 는 아는 낱말일 때만 옮긴다). */
-function failureReasonFor(status: number, json: unknown): AnalysisRunFailureReason {
+/** 200 이 아닌 상태 → 고정 낱말(본문의 code 는 아는 낱말일 때만 옮긴다). 용도 fix 의 부르기도 같은 표를 쓴다. */
+export function failureReasonFor(status: number, json: unknown): AnalysisRunFailureReason {
   const code = errorCodeOf(json);
   if (status === 502) return codeIn(code, ["invalid_answer", "bad_output", "claude_failed"], "internal");
   if (status === 504) return "timeout";
