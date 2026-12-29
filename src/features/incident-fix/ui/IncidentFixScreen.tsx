@@ -51,7 +51,7 @@ function CodeLines({ lines, isNewFile }: { lines: readonly FixLineView[]; isNewF
             {!isNewFile && <td className={styles.mark} aria-label={LINE_NAMES[line.kind] ?? undefined}>{LINE_MARKS[line.kind]}</td>}
             <td className={styles.lineText}>
               {line.text}
-              {line.wideBlank !== null && <span className={styles.lineNote}>{`이어진 빈칸 ${line.wideBlank}개 — 뒤에 코드가 있는지 보세요`}</span>}
+              {line.notes.map((note) => <span key={note} className={styles.lineNote}>{note}</span>)}
             </td>
           </tr>
         ))}
@@ -71,6 +71,7 @@ function FileBlock({ file }: { file: FixFileView }) {
           <CodeLines lines={lines} isNewFile={isNewFile} />
         </details>
       ) : <CodeLines key={index} lines={lines} isNewFile={isNewFile} />))}
+      {file.isEmptied && <p className={styles.note}>{INCIDENT_FIX_TEXT.fileEmptied}</p>}
       {file.endNewline !== null && <p className={styles.note}>{`파일 끝의 줄바꿈이 ${file.endNewline === "removed" ? "없어집니다" : "생깁니다"}`}</p>}
     </section>
   );
@@ -123,17 +124,19 @@ function ProposalBlock({ view, reason, uploadMissing }: { view: FixProposalView;
 
 // ---- 시도 ----
 
-function PullRequestBlock({ link, detail }: { link: { number: number; url: string }; detail: FixAttemptDetail }) {
+function PullRequestBlock({ link, commit, detail }: { link: { number: number; url: string }; commit: string | null; detail: FixAttemptDetail }) {
   const view = detail.kind === "pull_request" ? detail.view : null;
   const check = detail.kind === "pull_request" ? detail.check : null;
+  const isMoved = view !== null && view.headCommit !== commit;
   return (
     <>
+      {isMoved && <p className={styles.failure}>{INCIDENT_FIX_TEXT.pullRequestMoved}</p>}
       <p>
         <PullRequestAnchor link={link} />
         {view !== null && `${view.draft ? " · draft" : ""} · 검사 ${TEST_CHECK_LABELS[check ?? "missing"]} · 충돌 ${mergeableLabel(view.mergeable)} · ${PULL_REQUEST_STATE_LABELS[view.state]}`}
       </p>
       {detail.kind === "pull_request" && view === null && <p className={styles.failure}>{INCIDENT_FIX_TEXT.pullRequestUnavailable}</p>}
-      {check === "passed" && <p className={styles.note}>{INCIDENT_FIX_TEXT.checkPassed}</p>}
+      {check === "passed" && !isMoved && <p className={styles.note}>{INCIDENT_FIX_TEXT.checkPassed}</p>}
     </>
   );
 }
@@ -155,7 +158,7 @@ function StatusBlock({ entry }: { entry: Extract<FixAttemptView, { kind: "attemp
     case "failed":
     case "rejected":
     case "upload_failed": return <p className={styles.failure}>{fixFailureText(attempt)}</p>;
-    case "opened": return pullRequest === null ? null : <PullRequestBlock link={pullRequest} detail={detail} />;
+    case "opened": return pullRequest === null ? null : <PullRequestBlock link={pullRequest} commit={attempt.upload?.commit ?? null} detail={detail} />;
     case "head_mismatch": {
       const isStillOpen = attempt.failure?.reason === FIX_HEAD_MISMATCH_OPEN;
       return (
@@ -221,9 +224,11 @@ function ScreenBody({ data }: { data: IncidentFixScreenData }) {
   const { incidentId, incident, refusal, preview, history } = data;
   const attempts = history.ok ? history.attempts : [];
   const isBusy = attempts.some((entry) => entry.kind === "attempt" && isFixInProgress(entry.status));
+  // 미리보기 주소로 다시 읽으면 끝난 뒤에 결과 대신 새 미리보기가 열린다
+  const refresh = data.openedAsPreview ? `${INCIDENT_FIX_REFRESH_SECONDS}; url=${incidentFixHref(incidentId)}` : String(INCIDENT_FIX_REFRESH_SECONDS);
   return (
     <>
-      {isBusy && <meta httpEquiv="refresh" content={String(INCIDENT_FIX_REFRESH_SECONDS)} />}
+      {isBusy && <meta httpEquiv="refresh" content={refresh} />}
       <p className={styles.meta}>조회 시각(KST) <KoreanTime value={data.checkedAt} /> · <BackLinks incidentId={incidentId} /></p>
       {incident.state === "open" && <p><strong>{`${incident.kindLabel} — ${incident.target}`}</strong></p>}
       {refusal !== null && <RefusalNote refusal={refusal} />}

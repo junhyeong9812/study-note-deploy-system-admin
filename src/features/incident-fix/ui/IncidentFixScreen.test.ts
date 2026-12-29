@@ -1,4 +1,6 @@
 /** 수정하기 화면 — 올라갈 것은 접지 않고, 모델이 쓴 글은 글자로만 나온다. */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { describe, expect, it } from "vitest";
 import { BASE_COMMIT, rawFixAnswer } from "@/features/incident-fix/lib/fix-github-test-fakes";
@@ -35,6 +37,7 @@ function attempt(overrides: Partial<StoredFixAttempt> = {}): StoredFixAttempt {
 function screen(status: FixStatus, fields: Partial<StoredFixAttempt> = {}, detail: FixAttemptDetail = { kind: "none" }, overrides: Partial<IncidentFixScreenData> = {}): IncidentFixScreenOutcome {
   return { kind: "screen", data: {
     checkedAt: AT, incidentId: "errors:llm", incident: { state: "open", kindLabel: "오류 로그", target: "llm" }, refusal: null, preview: null, uploadMissing: ["FIX_GITHUB_APP_ID"],
+    openedAsPreview: false,
     history: { ok: true, attempts: [{ kind: "attempt", attempt: attempt(fields), status, answer: { decision: "no_fix", reason: "<b>까닭</b>\u202E끝" }, detail }] }, ...overrides,
   } };
 }
@@ -86,6 +89,33 @@ describe("diff 를 접는 법", () => {
     expect(textOf(html)).toContain("이어진 빈칸 42개 — 뒤에 코드가 있는지 보세요");
     expect(textOf(html)).toContain("파일 끝의 줄바꿈이 없어집니다");
   });
+
+  it("보이지 않는 빈칸과 거꾸로 쓰는 글자는 그 줄 밑에 알린다", async () => {
+    const cautions: FixCaution[] = [{ kind: "special_blank", path: CHAT_PATH, line: 1 }, { kind: "trailing_blank", path: CHAT_PATH, line: 1 }, { kind: "right_to_left", path: CHAT_PATH, line: 2 }];
+    const text = textOf(await render(screen("ready", {}, proposal("a\n", "x = 'a\u00A0b\u3000c'  \nreturn \u05D0 - 10\n", cautions))));
+    expect(text).toContain("보통이 아닌 빈칸 U+00A0 · U+3000");
+    expect(text).toContain("줄 끝에 빈칸 2개");
+    expect(text).toContain("return \u05D0 - 10오른쪽에서 왼쪽으로 쓰는 글자");
+  });
+
+  it("코드와 보낸 글은 글자가 적힌 차례대로 보인다", () => {
+    const styles = readFileSync(fileURLToPath(new URL("./IncidentFixScreen.module.css", import.meta.url)), "utf8");
+    for (const name of ["lineText", "sentText"]) {
+      const rule = new RegExp(`\\.${name} \\{([^}]*)\\}`).exec(styles)![1];
+      expect(rule).toMatch(/direction: ltr;/);
+      expect(rule).toMatch(/unicode-bidi: bidi-override;/);
+    }
+  });
+
+  it("비게 되는 파일 — 빈 줄을 더한다고 하지 않는다", async () => {
+    const { blocks, endNewline } = view("a\nb\n", "");
+    expect(blocks.flatMap((block) => block.lines).map(({ kind, text }) => [kind, text])).toEqual([["removed", "a"], ["removed", "b"]]);
+    expect(endNewline).toBeNull();
+    const text = textOf(await render(screen("ready", {}, proposal("a\nb\n", ""))));
+    expect(text).toContain("이 파일은 비게 됩니다");
+    expect(text).not.toContain("파일 끝의 줄바꿈");
+    expect(textOf(await render(screen("ready", {}, proposal("a\nb\n", "b\n"))))).not.toContain("비게 됩니다");
+  });
 });
 
 describe("ready", () => {
@@ -117,7 +147,7 @@ describe("ready", () => {
 });
 
 describe("상태의 글", () => {
-  const upload = { startedAt: AT, requestedBy: "admin:jun", commit: null, pullRequest: { number: 7, url: "https://github.com/x/y/pull/7" } };
+  const upload = { startedAt: AT, requestedBy: "admin:jun", commit: BASE_COMMIT, pullRequest: { number: 7, url: "https://github.com/x/y/pull/7" } };
   it.each(["generating", "interrupted", "no_fix", "uploading", "upload_interrupted", "head_mismatch"] as const)("%s", async (status) => {
     const html = await render(screen(status, { upload: status === "head_mismatch" ? upload : null }));
     expect(textOf(html)).toContain(FIX_STATUS_TEXTS[status]);
@@ -148,6 +178,7 @@ describe("상태의 글", () => {
     const text = textOf(await render(screen("opened", { state: "opened", upload }, { kind: "pull_request", view, check: "passed" })));
     expect(text).toContain("PR #7 · draft · 검사 통과 · 충돌 아직 모름 · 열림");
     expect(text).toContain(INCIDENT_FIX_TEXT.checkPassed);
+    expect(text).not.toContain(INCIDENT_FIX_TEXT.pullRequestMoved);
   });
 
   it("거절의 까닭과 열린 PR 의 링크", async () => {

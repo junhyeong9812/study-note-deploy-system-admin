@@ -289,7 +289,7 @@ export async function loadIncidentFixScreen(input: SearchParamsInput): Promise<I
       kind: "screen",
       data: {
         checkedAt: new Date().toISOString(), incidentId, incident: checked.incident, refusal: checked.ok ? null : { reason: checked.reason, pullRequest: null },
-        preview: previewState, history: history.ok ? { ok: true, attempts } : { ok: false }, uploadMissing: availability.missing,
+        openedAsPreview: preview, preview: previewState, history: history.ok ? { ok: true, attempts } : { ok: false }, uploadMissing: availability.missing,
       },
     };
   });

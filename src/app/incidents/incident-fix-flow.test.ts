@@ -442,7 +442,7 @@ describe("보내기", () => {
       github.calls.length = 0;
       const html = await renderFix({ incident: LLM, preview: "1" });
       expect(textOf(html)).toContain(FIX_STATUS_TEXTS.generating);
-      expect(html).toContain('<meta http-equiv="refresh" content="5"/>');
+      expect(html).toContain('<meta http-equiv="refresh" content="5; url=/incidents/fix?incident=errors%3Allm"/>');
       expect(html).not.toContain("<form");
       expect(github.calls).toEqual([]);
       logQueueOnShutdown();
@@ -476,6 +476,28 @@ describe("보내기", () => {
 });
 
 describe("저장된 것을 다시 볼 때", () => {
+  it("열린 PR 의 머리가 올린 커밋이 아니면 그 검사를 이 수정의 것으로 보이지 않는다", async () => {
+    await post(await preview());
+    await idle();
+    const [attempt] = storedFixes();
+    const url = `https://github.com/${REPOSITORY.owner}/${REPOSITORY.name}/pull/7`;
+    const commit = "d".repeat(40);
+    const stored = SHARED_FAKE_REDIS_STATE.strings.get(incidentFixKeys(LLM).attempt(attempt.requestId))!;
+    stored.value = JSON.stringify({ ...attempt, state: "opened", upload: { startedAt: iso(NOW), requestedBy: "admin:fake", commit, pullRequest: { number: 7, url } } });
+    const before = stored.value;
+    const seen: string[] = [];
+    for (const head of [commit, "e".repeat(40)]) {
+      github.overrides.set("/pulls/7", () => jsonBody({ number: 7, html_url: url, state: "open", draft: true, merged: false, merged_at: null, mergeable: true, head: { sha: head, ref: "x", repo: { full_name: `${REPOSITORY.owner}/${REPOSITORY.name}` } }, base: { ref: "main" } }));
+      github.overrides.set("/commits/", () => jsonBody({ total_count: 1, check_runs: [{ name: "test", head_sha: head, status: "completed", conclusion: "success", app: { id: 15_368 } }] }));
+      seen.push(textOf(await renderFix()));
+    }
+    expect(seen[0]).toContain(INCIDENT_FIX_TEXT.checkPassed);
+    expect(seen[0]).not.toContain("올린 뒤 PR 의 내용이 바뀌었습니다");
+    expect(seen[1]).toContain("올린 뒤 PR 의 내용이 바뀌었습니다. 아래 검사 결과는 이 수정의 것이 아닐 수 있습니다");
+    expect(seen[1]).not.toContain("테스트를 통과했습니다");
+    expect(stored.value).toBe(before);
+  });
+
   it("답이 한 글자라도 규칙에 어긋나게 바뀌었으면 보이지 않는다", async () => {
     await post(await preview());
     await idle();

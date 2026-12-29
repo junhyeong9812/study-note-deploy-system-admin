@@ -2,7 +2,7 @@
 import type { FixAnswer } from "@/features/incident-fix/lib/fix-answer";
 import { lineDiff, type DiffLine } from "@/features/incident-fix/lib/fix-diff";
 import type { FixGenerationFailureReason } from "@/features/incident-fix/lib/fix-generation";
-import { linesOf, type FixCaution, type FixCautionKind, type FixedFile, type FixPatchRejection } from "@/features/incident-fix/lib/fix-patch-check";
+import { SPECIAL_BLANKS, TRAILING_BLANK, linesOf, type FixCaution, type FixCautionKind, type FixedFile, type FixPatchRejection } from "@/features/incident-fix/lib/fix-patch-check";
 import type { FixPublication } from "@/features/incident-fix/lib/fix-publication";
 import type { PullRequestLink, PullRequestView, ReadFailureReason, TestCheckState } from "@/features/incident-fix/lib/fix-repository-reader";
 import type { FixStatus, StoredFixAttempt } from "@/features/incident-fix/lib/fix-store";
@@ -32,7 +32,9 @@ export const INCIDENT_FIX_TEXT = {
   storeUnavailable: "저장소에 닿지 못해 수정을 보이거나 시작할 수 없습니다",
   stalePreview: "미리본 뒤 분석이나 소스가 바뀌었거나 다른 문제의 미리보기입니다 — 미리보기를 다시 열어 주세요",
   previewExpired: "미리보기는 연 뒤 10분 동안만 보낼 수 있습니다 — 미리보기를 다시 열어 주세요",
-  previewUsed: "이미 보낸 미리보기입니다 — 수정하기 화면에서 결과를 보세요",
+  previewUsed: "이미 쓴 미리보기입니다 — 결과는 수정하기 화면에 있습니다. 없으면 시작하지 못한 것이니 미리보기를 다시 열어 주세요",
+  startFailed: "저장소에 닿지 못해 시작하지 못했습니다. Claude 에게 보내지 않았습니다 — 이 미리보기는 다시 쓸 수 없으니 잠시 뒤 미리보기를 다시 열어 주세요",
+  lockHeld: "다른 요청이 잠금을 쥐고 있습니다. 길면 7분 뒤 다시 요청하세요",
   malformed: "수정하기 화면의 미리보기 폼으로만 보낼 수 있습니다 — 미리보기를 다시 열어 주세요",
   boundary: "자료와 겹치지 않는 경계 표지를 뽑지 못했습니다 — 미리보기를 다시 열어 주세요",
   olderReady: "만들어 둔 수정입니다 — 내용은 가장 최근 것만 보입니다",
@@ -43,6 +45,8 @@ export const INCIDENT_FIX_TEXT = {
   reasonPrivate: "이 글은 공개되지 않습니다",
   uploadOff: "PR 만들기는 아직 꺼져 있습니다",
   checkPassed: "테스트를 통과했습니다. 안전하다는 뜻은 아닙니다. 병합 전에 diff 와 기존 테스트 수를 보세요",
+  pullRequestMoved: "올린 뒤 PR 의 내용이 바뀌었습니다. 아래 검사 결과는 이 수정의 것이 아닐 수 있습니다",
+  fileEmptied: "이 파일은 비게 됩니다",
   pullRequestUnavailable: "PR 의 지금 상태를 읽지 못했습니다",
 } as const;
 
@@ -131,6 +135,9 @@ export const FIX_CAUTION_TEXTS: Readonly<Record<FixCautionKind, string>> = {
   test_aware: "앱 코드가 테스트 중인지 알아볼 수 있습니다",
   test_control: "다른 테스트를 끌 수 있는 코드입니다. PR 의 기존 테스트 수를 꼭 견주세요",
   wide_blank: "긴 빈칸이 이어짐 — 뒤에 코드가 있는지 보세요",
+  special_blank: "보통이 아닌 빈칸이 있음 — 화면에서는 보통의 빈칸처럼 보입니다",
+  trailing_blank: "줄 끝에 빈칸이 있음",
+  right_to_left: "오른쪽에서 왼쪽으로 쓰는 글자가 있음 — 다른 화면에서는 차례가 다르게 보일 수 있습니다",
   end_newline: "파일 끝의 줄바꿈이 달라짐",
 };
 
@@ -145,8 +152,8 @@ export function mergeableLabel(mergeable: boolean | null): string {
 // ---- 올라갈 것 ----
 
 export interface FixLineView extends DiffLine {
-  /** 이어진 빈칸의 길이 — wide_blank 주의가 걸린 줄만 */
-  wideBlank: number | null;
+  /** 줄 밑에 적는 알림 — 눈으로 보아서는 알기 어려운 주의(LINE_NOTES)가 걸린 줄만 */
+  notes: readonly string[];
 }
 
 /** 이어 보이는 줄의 묶음. folded 면 바뀌지 않은 줄만 들어 있다. */
@@ -161,6 +168,8 @@ export interface FixFileView {
   blocks: FixLineBlock[];
   /** 파일 끝의 줄바꿈이 없어졌는가 · 생겼는가 · 그대로인가 */
   endNewline: "removed" | "added" | null;
+  /** 내용이 하나도 남지 않는가 */
+  isEmptied: boolean;
 }
 
 /** 이보다 많이 이어진 "바뀌지 않은 줄"만 접는다. */
@@ -171,12 +180,19 @@ function widestBlank(text: string): number {
   return Math.max(0, ...(text.replaceAll("\t", " ".repeat(TAB_WIDTH)).match(/\p{White_Space}+/gu) ?? []).map((blank) => blank.length));
 }
 
+const LINE_NOTES: Partial<Record<FixCautionKind, (text: string) => string>> = {
+  wide_blank: (text) => `이어진 빈칸 ${widestBlank(text)}개 — 뒤에 코드가 있는지 보세요`,
+  special_blank: (text) => `보통이 아닌 빈칸 ${[...new Set(text.match(SPECIAL_BLANKS))].map((blank) => `U+${blank.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`).join(" · ")}`,
+  trailing_blank: (text) => `줄 끝에 빈칸 ${TRAILING_BLANK.exec(text)?.[0].length ?? 0}개`,
+  right_to_left: () => "오른쪽에서 왼쪽으로 쓰는 글자 — 여기서는 적힌 차례 그대로 보입니다",
+};
+
 /** 파일 하나의 보이는 꼴. base 는 기준의 내용(새 파일이면 null).
  * 주의가 걸린 줄을 품은 묶음은 접지 않는다 — 줄 비교는 한 방향이라, 자리를 옮긴 위험한 줄이 여기서는 "바뀌지 않은 줄"일 수 있다. */
 export function fixFileView(file: FixedFile, base: string | null, cautions: readonly FixCaution[]): FixFileView {
   const cautionsHere = cautions.filter(({ path }) => path === file.path);
   const cautionLines = new Set(cautionsHere.map(({ line }) => line));
-  const wideLines = new Set(cautionsHere.filter(({ kind }) => kind === "wide_blank").map(({ line }) => line));
+  const notesOf = ({ newLine, text }: DiffLine) => cautionsHere.filter(({ line }) => line === newLine).flatMap(({ kind }) => LINE_NOTES[kind]?.(text) ?? []);
   const diff: DiffLine[] = base === null
     ? linesOf(file.content).map((text, index) => ({ kind: "added", oldLine: null, newLine: index + 1, text }))
     : lineDiff(base, file.content);
@@ -187,15 +203,16 @@ export function fixFileView(file: FixedFile, base: string | null, cautions: read
     const isSame = line.kind === "same";
     if (isSame !== previousIsSame) runs.push([]);
     previousIsSame = isSame;
-    runs[runs.length - 1].push({ ...line, wideBlank: line.newLine !== null && wideLines.has(line.newLine) ? widestBlank(line.text) : null });
+    runs[runs.length - 1].push({ ...line, notes: notesOf(line) });
   }
   const isFolded = (lines: readonly FixLineView[]) => lines[0].kind === "same" && lines.length > UNFOLDED_SAME_LINES
     && !lines.some(({ newLine }) => newLine !== null && cautionLines.has(newLine));
+  const isEmptied = file.content === "";
   const hadNewline = base === null || base.endsWith("\n");
   const hasNewline = file.content.endsWith("\n");
   return {
     path: file.path, kind: file.kind, blocks: runs.map((lines) => ({ folded: isFolded(lines), lines })),
-    endNewline: base === null || hadNewline === hasNewline ? null : hasNewline ? "added" : "removed",
+    endNewline: base === null || isEmptied || hadNewline === hasNewline ? null : hasNewline ? "added" : "removed", isEmptied,
   };
 }
 
@@ -248,6 +265,8 @@ export interface IncidentFixScreenData {
   incident: FixIncidentState;
   /** 지금 요청할 수 없는 까닭(GitHub 을 읽지 않고 아는 것만). 있으면 요청 링크가 없다 */
   refusal: FixRefusalView | null;
+  /** `&preview=1` 로 열었는가 — 도는 중이라 미리보기를 보이지 않아도 참이다 */
+  openedAsPreview: boolean;
   /** preview=1 일 때만 */
   preview: FixPreviewState | null;
   history: { ok: true; attempts: FixAttemptView[] } | { ok: false };

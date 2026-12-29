@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { FixEdit } from "@/features/incident-fix/lib/fix-answer";
-import { checkFixPatch, FIX_PATCH_REJECTIONS, type FixPatchInput } from "@/features/incident-fix/lib/fix-patch-check";
+import { checkFixPatch, FIX_PATCH_REJECTIONS, linesOf, type FixPatchInput } from "@/features/incident-fix/lib/fix-patch-check";
 import { fixProfileFor, incidentTestPath } from "@/features/incident-fix/lib/fix-profile";
 
 const API = "wrapper/src/app/api.py";
@@ -360,8 +360,34 @@ describe("주의 — 숨은 것", () => {
   });
 
   it.each([["빈칸 40", " ".repeat(40), true], ["빈칸 39", " ".repeat(39), false], ["탭 5(여덟 칸씩)", "\t".repeat(5), true], ["전각 빈칸 40", "\u3000".repeat(40), true]])("이어진 %s", (_name, blank, shown) => {
-    const cautions = shown ? [{ kind: "wide_blank", path: API, line: 1 }] : [];
+    const kinds = [...(shown ? ["wide_blank"] : []), ...(blank.startsWith("\u3000") ? ["special_blank"] : [])];
+    const cautions = kinds.map((kind) => ({ kind, path: API, line: 1 }));
     expect(check([change(`LIMIT = 2${blank}; run()`)])).toMatchObject({ ok: true, cautions });
+  });
+});
+
+describe("눈에 보이지 않거나 다르게 보이는 줄 — 막지 않고 알린다", () => {
+  it.each([
+    ["NBSP", "x = 'a\u00A0b'", ["special_blank"]], ["전각 빈칸", "x = 'a\u3000b'", ["special_blank"]], ["줄 끝의 빈칸", "x = 1 ", ["trailing_blank"]], ["줄 끝의 탭", "x = 1\t", ["trailing_blank"]],
+    ["줄 끝의 NBSP", "x = 1\u00A0", ["special_blank", "trailing_blank"]], ["빈칸만 있는 줄", "    ", ["trailing_blank"]], ["빈 줄", "", []], ["보통의 줄", "\tx = 1  # 한글", []],
+    ["히브리 글자", "return \u05D0 - 10", ["right_to_left"]], ["아랍 글자", "x = '\u0627'", ["right_to_left"]], ["아랍 숫자", "x = '\u0661'", ["right_to_left"]],
+    ["표현 꼴", "x = '\uFE8D'", ["right_to_left"]], ["BMP 밖", "x = '\u{1E900}'", ["right_to_left"]], ["그리스 · 태국 글자", "x = 'αก'", []],
+  ])("%s", (_name, line, kinds) => {
+    expect(check([change(`first = 1\n${line}\nlast = 1`)])).toMatchObject({ ok: true, cautions: kinds.map((kind) => ({ kind, path: API, line: 2 })) });
+    expect(check([change("LIMIT = 2")], { newTest: `${NEW_TEST}\n${line}\nlast = 1` })).toMatchObject({ ok: true, cautions: kinds.map((kind) => ({ kind, path: TEST_PATH, line: 3 })) });
+  });
+});
+
+describe("빈 글은 0줄", () => {
+  it("파일을 비우면 지운 줄만 센다", () => {
+    expect([linesOf(""), linesOf("\n"), linesOf("a")]).toEqual([[], [""], ["a"]]);
+    expect(check([change("", REWRITE, "LIMIT = 1\n")])).toMatchObject({ ok: true, addedLines: 0, removedLines: 1, cautions: [], files: [{ path: REWRITE, content: "" }, {}] });
+  });
+
+  it("한도는 지운 줄 120까지", () => {
+    const content = (count: number) => Array.from({ length: count }, (_unused, index) => `v${index} = 1\n`).join("");
+    expect(check([change("", API, content(120))], { baseFiles: new Map([[API, content(120)]]) })).toMatchObject({ ok: true, addedLines: 0, removedLines: 120 });
+    expect(check([change("", API, content(121))], { baseFiles: new Map([[API, content(121)]]) })).toEqual(rejected("too_large", null));
   });
 });
 
