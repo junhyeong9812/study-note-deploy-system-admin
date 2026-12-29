@@ -227,7 +227,7 @@ function ScreenBody({ data }: { data: IncidentFixScreenData }) {
       <p className={styles.meta}>조회 시각(KST) <KoreanTime value={data.checkedAt} /> · <BackLinks incidentId={incidentId} /></p>
       {incident.state === "open" && <p><strong>{`${incident.kindLabel} — ${incident.target}`}</strong></p>}
       {refusal !== null && <RefusalNote refusal={refusal} />}
-      {!history.ok && <p className={styles.failure}>{INCIDENT_FIX_TEXT.storeUnavailable}</p>}
+      {!history.ok && refusal?.reason !== "store_unavailable" && <p className={styles.failure}>{INCIDENT_FIX_TEXT.storeUnavailable}</p>}
       {refusal === null && history.ok && !isBusy && preview === null && <p><a href={incidentFixHref(incidentId, true)}>{INCIDENT_FIX_TEXT.requestLink}</a></p>}
       {preview !== null && <PreviewBlock incidentId={incidentId} preview={preview} />}
       {history.ok && attempts.length === 0 && preview === null && <p className={parts.empty}>{INCIDENT_FIX_TEXT.noAttempt}</p>}

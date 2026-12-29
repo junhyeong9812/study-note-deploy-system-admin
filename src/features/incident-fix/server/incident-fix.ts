@@ -137,7 +137,10 @@ async function checkSubject(config: ServerConfig, incidentId: string): Promise<S
   const target = fixTargetOf(found.incident);
   if (!target.ok) return { incident, ok: false, reason: target.reason };
   const analysis = await latestSucceededAnalysis(incidentId, since);
-  if (analysis === null) return { incident, ok: false, reason: "no_analysis" };
+  if (analysis === null) {
+    const isStoreReachable = (await fixServices(config).store.history(incidentId)).ok;   // 읽지 못한 것을 "분석이 없음"이라고 하지 않는다
+    return { incident, ok: false, reason: isStoreReachable ? "no_analysis" : "store_unavailable" };
+  }
   if (since === null && Date.now() - Date.parse(analysis.startedAt) >= ANALYSIS_MAXIMUM_AGE_MILLISECONDS) return { incident, ok: false, reason: "analysis_too_old" };
   return {
     incident, ok: true,
@@ -351,7 +354,7 @@ export async function incidentFixStartResponse(request: Request): Promise<Respon
     const availability = fixAvailability(config);
     if (!availability.propose) return refuse(503, "not_configured", `${INCIDENT_FIX_TEXT.off}(${availability.missing.join(" · ")})`);
     const checked = await checkSubject(config, incidentId);
-    if (!checked.ok) return refuse(409, checked.reason, FIX_REFUSAL_TEXTS[checked.reason]);
+    if (!checked.ok) return refuse(checked.reason === "store_unavailable" ? 503 : 409, checked.reason, FIX_REFUSAL_TEXTS[checked.reason]);
     const { subject } = checked;
     const sourceCheck = await checkSource(config, subject, reading.baseCommit);
     if (!sourceCheck.ok) {

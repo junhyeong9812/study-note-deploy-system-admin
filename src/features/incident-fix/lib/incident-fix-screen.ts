@@ -59,7 +59,7 @@ export const FIX_STATUS_TEXTS: Readonly<Record<Exclude<FixStatus, "ready" | "ope
 /** 요청할 수 없는 까닭 — 앞의 것이 먼저 걸린다. */
 export type FixRefusal =
   | "closed" | "unchecked" | "kind_not_supported" | "service_not_supported" | "no_analysis" | "analysis_too_old" | "open_pull_request" | "workflow_changed"
-  | "test_name_exhausted" | "source_too_long" | ReadFailureReason;
+  | "test_name_exhausted" | "source_too_long" | "store_unavailable" | ReadFailureReason;
 
 export const FIX_REFUSAL_TEXTS: Readonly<Record<FixRefusal, string>> = {
   closed: "이 문제는 지금 열려 있지 않습니다 — 수정을 요청할 수 없습니다",
@@ -71,6 +71,7 @@ export const FIX_REFUSAL_TEXTS: Readonly<Record<FixRefusal, string>> = {
   open_pull_request: "이 문제의 열린 PR 이 이미 있습니다",
   workflow_changed: "검사의 정의가 바뀌었습니다. 사람이 새 판을 읽고 프로필의 해시를 고쳐야 다시 열립니다",
   test_name_exhausted: "이 문제의 새 테스트 이름이 모두 찼습니다 — 앞의 수정을 정리해야 합니다",
+  store_unavailable: INCIDENT_FIX_TEXT.storeUnavailable,
   source_too_long: "보낼 글이 6만 자를 넘어 보낼 수 없습니다",
   source_unavailable: "GitHub 에서 소스를 읽지 못했습니다",
   source_unreadable: "소스 파일이 UTF-8 이 아니거나 해시가 맞지 않아 쓸 수 없습니다",

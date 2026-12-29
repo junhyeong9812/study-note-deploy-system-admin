@@ -422,7 +422,7 @@ describe("보내기", () => {
     expect(storedFixes()[0].baseCommit).toBe(BASE_COMMIT);
   });
 
-  it("한 번만 — 같은 값은 409, 저장소에 닿지 못하면 503 이고 부르지 않는다", async () => {
+  it("한 번만 — 같은 값은 409", async () => {
     const fields = await preview();
     expect((await post(fields)).status).toBe(303);
     await idle();
@@ -501,9 +501,14 @@ describe("저장된 것을 다시 볼 때", () => {
     expect(textOf(await renderFix())).toContain(NO_FIX_ANSWER.reason);
   });
 
-  it("저장소에 닿지 못하면 그렇다고 말한다", async () => {
+  it("저장소에 닿지 못하면 그렇다고 한 번 말한다 — 분석이 없다고 하지 않는다 · 보내기는 503", async () => {
+    const fields = await preview();
     SHARED_FAKE_REDIS_STATE.down = true;
-    expect(textOf(await renderFix())).toContain(INCIDENT_FIX_TEXT.storeUnavailable);
+    const text = textOf(await renderFix());
+    expect(text.split(INCIDENT_FIX_TEXT.storeUnavailable)).toHaveLength(2);
+    expect(text).not.toContain(FIX_REFUSAL_TEXTS.no_analysis);
+    expect((await post(fields)).status).toBe(503);
+    expect(runnerCalls).toEqual([]);
   });
 });
 
