@@ -277,7 +277,7 @@ describe("분석 화면의 링크", () => {
 });
 
 describe("미리보기", () => {
-  it("보낼 글을 그대로 보이고 아무것도 쓰지 않는다 · 검사의 정의를 읽지 않았다고 알린다", async () => {
+  it("보낼 글을 그대로 보이고 아무것도 쓰지 않는다 · 검사의 정의가 다르다고 알린다", async () => {
     const html = await renderFix({ incident: LLM, preview: "1" });
     const text = textOf(html);
     expect(text).toContain(FIX_REFUSAL_TEXTS.workflow_changed);

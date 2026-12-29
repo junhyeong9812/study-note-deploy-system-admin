@@ -382,7 +382,9 @@ export function upstreamCallCount(): number {
   return upstreamFetch.mock.calls.length + runner.calls.length;
 }
 
-const EMPTY_PINS = { ...llmProfile().pinnedBlobs };
+const REAL_PINS = { ...llmProfile().pinnedBlobs };
+/** 사람이 아직 읽지 않은 프로필 — 사례마다 여기서 시작한다. */
+const EMPTY_PINS = Object.fromEntries(Object.keys(REAL_PINS).map((path) => [path, ""]));
 
 /** 사람이 검사의 정의를 읽고 해시를 넣은 뒤 — 프로필의 값만 바꾼다. */
 export function pinCheckDefinition(): void {
@@ -436,7 +438,7 @@ export async function tearDownBench(): Promise<void> {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
-  Object.assign(FIX_PROFILES.llm!.pinnedBlobs, EMPTY_PINS);
+  Object.assign(FIX_PROFILES.llm!.pinnedBlobs, REAL_PINS);
   expect(violations).toEqual([]);
   expectNoSecret(logLines().join("\n"), "로그");
 }
