@@ -14,7 +14,7 @@ const upload = { incidentId: "errors:llm", requestId: "fix-attempt_1", fingerpri
 const malformed = { ok: false, reason: "malformed" };
 const mismatch = { ok: false, reason: "mismatch" };
 const expired = { ok: false, reason: "expired" };
-const hmac = (lines: string[]) => createHmac("sha256", KEY).update(lines.join("\n")).digest("base64url");
+const hmac = (lines: string[], key = KEY) => createHmac("sha256", key).update(lines.join("\n")).digest("base64url");
 const withOtherEnd = (token: string) => `${token.slice(0, -1)}${token.endsWith("A") ? "B" : "A"}`;
 
 describe("fp1", () => {
@@ -78,6 +78,14 @@ describe("fp1", () => {
     expect(() => issueFixPreviewToken(" ", { ...preview, issuedAt: NOW })).toThrow();
     expect(() => issueFixUploadToken("", { ...upload, issuedAt: NOW })).toThrow();
   });
+});
+
+it("키가 비어 있으면 빈 키로 만든 서명도 통하지 않는다 — 누구나 만들 수 있는 값이다", () => {
+  const previewLines = ["incident-fix-preview", "fp1", "errors:llm", "-", contents.analysisRequestId, contents.baseCommit, contents.boundary, TEST_PATH, preview.promptDigest, String(NOW), "admin"];
+  const forgedPreview = `fp1.${NOW}.${contents.baseCommit}.${contents.boundary}.${contents.analysisRequestId}.${hmac(previewLines, "")}`;
+  expect(verifyFixPreviewToken(forgedPreview, "", preview, NOW)).toEqual(mismatch);
+  const forgedUpload = `fu1.${NOW}.${hmac(["incident-fix-upload", "fu1", "errors:llm", upload.requestId, upload.fingerprint, String(NOW), "admin"], "")}`;
+  expect(verifyFixUploadToken(forgedUpload, "", upload, NOW)).toEqual(mismatch);
 });
 
 describe("fu1", () => {
