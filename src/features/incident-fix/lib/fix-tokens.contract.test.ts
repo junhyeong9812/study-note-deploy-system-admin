@@ -2,7 +2,7 @@
  * - `fp1.<시각>.<기준 커밋>.<표지>.<분석 ID>.<서명>` · `fu1.<시각>.<서명>`. HMAC-SHA256 이고 10분 동안만 통한다.
  * - 묶은 칸이 하나라도 다르거나, 값의 한 글자가 바뀌었거나, 다른 용도의 값이면 통하지 않는다.
  * - fp1 은 서명을 보기 전에(글을 다시 만들기 전에) 꼴과 시각을 먼저 본다. 꼴이 틀리면 거기서 끝난다.
- * 함수의 이름과 칸의 이름은 계약에 없다. 아래 TokenFunctions 한 곳에만 적었으므로 다르면 여기만 맞춘다. 용도 줄의 글과 잇는 법도 계약에 없어 서명의 고정 벡터는 두지 않는다. */
+ * 쓰는 함수와 칸의 이름은 아래 TokenFunctions 한 곳에 모았다. 서명이 묶는 줄의 차례는 fix-tokens.test.ts 가 고정한다. */
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { issueRedeployConfirmation } from "@/features/deploy-redeploy/lib/redeploy-confirmation";
@@ -21,7 +21,7 @@ interface PreviewFields {
 }
 interface UploadFields {
   incidentId: string;
-  attemptId: string;
+  requestId: string;
   fingerprint: string;
   account: string;
 }
@@ -36,7 +36,7 @@ interface TokenFunctions {
   issueFixUploadToken(signingKey: string, fields: UploadFields & { issuedAt: number }): string;
   verifyFixUploadToken(token: unknown, signingKey: string, expected: UploadFields, now: number): { ok: true } | Refused;
 }
-const tokens = fixTokens as unknown as TokenFunctions;
+const tokens: TokenFunctions = fixTokens;
 
 const KEY = "fake-signing-key-for-tests-only-0000000000";
 const NOW = Date.UTC(2026, 11, 30, 6, 0, 0);
@@ -48,7 +48,7 @@ const PREVIEW: PreviewFields = {
   baseCommit: "0123456789abcdef0123456789abcdef01234567", boundary: "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
   testPath: "wrapper/src/test/test_incident_0a1b2c3d4e5f.py", promptDigest: sha256("보낼 글"), account: "admin:tester",
 };
-const UPLOAD: UploadFields = { incidentId: "errors:llm", attemptId: "fix-Ab_9-xyzXYZ0123456789", fingerprint: sha256("올릴 내용"), account: "admin:tester" };
+const UPLOAD: UploadFields = { incidentId: "errors:llm", requestId: "fix-Ab_9-xyzXYZ0123456789", fingerprint: sha256("올릴 내용"), account: "admin:tester" };
 
 const issuePreview = (change: Partial<PreviewFields> = {}, issuedAt = NOW, key = KEY) => tokens.issueFixPreviewToken(key, { ...PREVIEW, ...change, issuedAt });
 const issueUpload = (change: Partial<UploadFields> = {}, issuedAt = NOW, key = KEY) => tokens.issueFixUploadToken(key, { ...UPLOAD, ...change, issuedAt });
@@ -165,7 +165,7 @@ describe("fu1 — 이대로 PR 을 만든다", () => {
 
   it.each([
     ["문제", { incidentId: "errors:front" }],
-    ["시도 ID", { attemptId: "fix-other" }],
+    ["시도 ID", { requestId: "fix-other" }],
     ["지문(내용 한 글자)", { fingerprint: sha256("올릴 내용.") }],
     ["지문의 뒤쪽 한 글자(브랜치에 드는 앞 8자는 같다)", { fingerprint: `${UPLOAD.fingerprint.slice(0, 63)}${UPLOAD.fingerprint.endsWith("0") ? "1" : "0"}` }],
     ["계정", { account: "admin:other" }],

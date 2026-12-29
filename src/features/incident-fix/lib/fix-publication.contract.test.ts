@@ -12,7 +12,7 @@ const HASH = "58d84d6f9a02";
 const OTHER_HASH = "16b6e6cb0176";
 const BASE_COMMIT = "0123456789abcdef0123456789abcdef01234567";
 const OTHER_COMMIT = "f".repeat(40);
-const REPOSITORY = "example-owner/llm";
+const REPOSITORY = { owner: "example-owner", name: "llm" };
 const FINGERPRINT = "abcdef0123456789".repeat(4);
 
 const API: FixedFile = { path: "wrapper/src/app/api.py", kind: "modified", content: "import os\n# 한글 😀\n" };
@@ -77,11 +77,10 @@ describe("fixPublication", () => {
   });
 });
 
-/** 지문의 입력. 제목과 본문을 받는지 안에서 만드는지는 계약에 없어 둘 다 되도록 준다 — 제목과 본문은 늘 해시와 짝이 맞는 것이다. */
-function fingerprintInput(parts: { repository?: string; hash?: string; baseCommit?: string; files?: FixedFile[] } = {}) {
+/** 지문의 입력. 제목과 본문은 받지 않는다 — 구현이 해시 · 기준 커밋 · 파일에서 만든다. */
+function fingerprintInput(parts: { repository?: typeof REPOSITORY; hash?: string; baseCommit?: string; files?: FixedFile[] } = {}) {
   const { repository = REPOSITORY, hash = HASH, baseCommit = BASE_COMMIT, files = FILES } = parts;
-  const changedCount = files.filter((file) => file.kind === "modified").length;
-  return { repository, hash, baseCommit, title: titleOf(hash), body: bodyOf(hash, baseCommit, changedCount), files };
+  return { repository, hash, baseCommit, files };
 }
 type FingerprintParts = Parameters<typeof fingerprintInput>[0];
 
@@ -92,9 +91,10 @@ const fingerprintOf = (parts?: FingerprintParts) => {
 
 /** 구현과 무관하게 다시 만든 지문. */
 function expectedFingerprint(parts?: FingerprintParts): string {
-  const { repository, baseCommit, title, body, files } = fingerprintInput(parts);
+  const { repository, hash, baseCommit, files } = fingerprintInput(parts);
+  const changedCount = files.filter((file) => file.kind === "modified").length;
   const sorted = [...files].sort((left, right) => (left.path < right.path ? -1 : 1));
-  const texts = ["incident-fix", "v1", repository, baseCommit, title, body, String(files.length), ...sorted.flatMap(({ kind, path, content }) => [kind, path, content])];
+  const texts = ["incident-fix", "v1", `${repository.owner}/${repository.name}`, baseCommit, titleOf(hash), bodyOf(hash, baseCommit, changedCount), String(files.length), ...sorted.flatMap(({ kind, path, content }) => [kind, path, content])];
   return createHash("sha256").update(texts.map((text) => `${new TextEncoder().encode(text).length}:${text}\n`).join(""), "utf8").digest("hex");
 }
 
@@ -111,7 +111,7 @@ describe("fixFingerprint", () => {
   });
 
   it.each([
-    ["저장소", { repository: "example-owner/other" }],
+    ["저장소", { repository: { ...REPOSITORY, name: "other" } }],
     ["기준 커밋", { baseCommit: OTHER_COMMIT }],
     ["문제(제목과 본문)", { hash: OTHER_HASH }],
     ["파일의 종류", { files: [{ ...API, kind: "added" }, VALIDATE, NEW_TEST] }],
