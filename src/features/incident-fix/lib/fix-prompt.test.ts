@@ -14,7 +14,8 @@ it("끝 줄바꿈이 없다는 표시는 그 파일의 끝 표지 뒤에 붙는�
   });
 });
 
-it.each([["원인", { cause: `앞 ${BOUNDARY} 뒤` }], ["대처법", { remedy: BOUNDARY }]])("표지가 %s 에 들어 있으면 만들지 않는다", (_label, change) => {
+it.each([["원인", { cause: `앞 ${BOUNDARY} 뒤` }], ["대처법", { remedy: BOUNDARY }],
+  ["파일 경로", { files: [{ path: `wrapper/src/app/${BOUNDARY}.py`, content: "a = 1\n" }] }]])("표지가 %s 에 들어 있으면 만들지 않는다", (_label, change) => {
   expect(build(change)).toEqual({ ok: false, reason: "boundary_in_data" });
 });
 
