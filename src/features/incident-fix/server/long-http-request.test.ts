@@ -59,6 +59,14 @@ describe("longHttpRequest", () => {
     expect((await longHttpRequest(origin, {})).status).toBe(204);
   });
 
+  it("답 없이 닫힌 연결은 실패다 — 101 을 받으면 오류도 답도 없이 닫힌다", async () => {
+    const origin = await serve((request) => { request.socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n"); });
+    const signal = new AbortController().signal;
+    const error = await Promise.race([longHttpRequest(origin, { signal }).catch((caught: unknown) => caught), new Promise((resolve) => { setTimeout(resolve, 1_000, "끝나지 않음"); })]);
+    expect(error).toBeInstanceOf(TypeError);
+    expect(isConnectFailure(error, signal)).toBe(false);
+  });
+
   it("signal 로 끊는다 — 머리글을 기다릴 때도 본문을 받을 때도", async () => {
     for (const listener of [() => undefined, ((_request, response) => { response.writeHead(200); response.write("앞"); }) as RequestListener]) {
       const origin = await serve(listener);

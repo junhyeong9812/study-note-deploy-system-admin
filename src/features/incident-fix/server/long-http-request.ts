@@ -49,8 +49,15 @@ export const longHttpRequest: FetchLike = (input, init) => new Promise((resolve,
     socket.setKeepAlive(true, KEEP_ALIVE_PROBE_MILLISECONDS);
     socket.once("connect", () => clearTimeout(connectTimer));
   });
-  request.once("close", () => clearTimeout(connectTimer));
+  let hasResponse = false;
+  request.once("close", () => {
+    clearTimeout(connectTimer);
+    if (!hasResponse) fail(new Error("closed without a response"));   // 101 을 받으면 Node 는 오류 없이 닫기만 한다
+  });
   request.on("error", fail);
-  request.once("response", (message) => { responseOf(message).then(resolve, fail); });
+  request.once("response", (message) => {
+    hasResponse = true;
+    responseOf(message).then(resolve, fail);
+  });
   request.end(typeof init.body === "string" ? init.body : undefined);
 });
