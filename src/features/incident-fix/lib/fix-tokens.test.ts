@@ -47,6 +47,14 @@ describe("fp1", () => {
     });
 });
 
+it.each(["0", "00", "000"])("시각 앞에 %s 을 붙이면 malformed — 값 하나를 여러 번 쓰지 못한다", (zeros) => {
+  const padded = (token: string) => token.replace(`.${NOW}.`, `.${zeros}${NOW}.`);
+  const previewToken = padded(issueFixPreviewToken(KEY, { ...preview, issuedAt: NOW }));
+  expect(readFixPreviewToken(previewToken, NOW)).toEqual({ ok: false, reason: "malformed" });
+  expect(verifyFixPreviewToken(previewToken, KEY, preview, NOW)).toEqual({ ok: false, reason: "malformed" });
+  expect(verifyFixUploadToken(padded(issueFixUploadToken(KEY, { ...upload, issuedAt: NOW })), KEY, upload, NOW)).toEqual({ ok: false, reason: "malformed" });
+});
+
 it("키가 비어 있으면 빈 키로 만든 서명도 통하지 않는다 — 누구나 만들 수 있는 값이다", () => {
   const previewLines = ["incident-fix-preview", "fp1", "errors:llm", "-", contents.analysisRequestId, contents.baseCommit, contents.boundary, TEST_PATH, preview.promptDigest, String(NOW), "admin"];
   const forgedPreview = `fp1.${NOW}.${contents.baseCommit}.${contents.boundary}.${contents.analysisRequestId}.${hmac(previewLines, "")}`;

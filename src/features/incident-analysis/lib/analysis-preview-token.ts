@@ -24,7 +24,8 @@ export interface AnalysisPreviewTokenFields {
 
 export type AnalysisPreviewTokenCheck = { ok: true; incidentSince: string | null } | { ok: false; reason: "malformed" | "mismatch" | "expired" };
 
-const ISSUED_AT_PATTERN = /^\d{1,16}$/;
+/** 앞에 0 을 붙이지 못한다 — 서명은 수로 셈하므로, 받으면 글자만 다른 값이 여럿 통해 한 번 쓰기(값의 해시)를 비껴간다. */
+const ISSUED_AT_PATTERN = /^(0|[1-9]\d{0,15})$/;
 const SINCE_FIELD_PATTERN = /^(-|s[A-Za-z0-9_-]*)$/;
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 

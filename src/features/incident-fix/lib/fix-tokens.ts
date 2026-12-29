@@ -45,8 +45,9 @@ export type FixTokenRejection = { ok: false; reason: "malformed" | "mismatch" | 
 export type FixPreviewTokenReading = ({ ok: true; issuedAt: number } & FixPreviewTokenContents) | FixTokenRejection;
 export type FixTokenCheck = { ok: true } | FixTokenRejection;
 
-const PREVIEW_TOKEN_PATTERN = /^fp1\.(\d{1,16})\.([0-9a-f]{40})\.([0-9a-f]{32})\.([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9_-]{43})$/;
-const UPLOAD_TOKEN_PATTERN = /^fu1\.(\d{1,16})\.([A-Za-z0-9_-]{43})$/;
+/** 시각은 앞에 0 을 붙이지 못한다 — 서명은 수로 셈하므로, 받으면 글자만 다른 값이 여럿 통해 한 번 쓰기(값의 해시)를 비껴간다. */
+const PREVIEW_TOKEN_PATTERN = /^fp1\.(0|[1-9]\d{0,15})\.([0-9a-f]{40})\.([0-9a-f]{32})\.([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9_-]{43})$/;
+const UPLOAD_TOKEN_PATTERN = /^fu1\.(0|[1-9]\d{0,15})\.([A-Za-z0-9_-]{43})$/;
 
 function signed(signingKey: string, lines: readonly string[]): string {
   return createHmac("sha256", signingKey).update(lines.join("\n")).digest("base64url");
