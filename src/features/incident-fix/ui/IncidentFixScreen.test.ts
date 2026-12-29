@@ -126,7 +126,11 @@ describe("상태의 글", () => {
 
   it("실패마다의 글", async () => {
     expect(textOf(await render(screen("rejected", { state: "rejected", failure: { reason: "path", path: "wrapper/requirements.txt" } })))).toContain("만든 수정이 규칙에 걸려 버렸습니다 — 고칠 수 없는 파일 wrapper/requirements.txt");
-    expect(textOf(await render(screen("failed", { state: "failed", failure: { reason: "timeout", path: null } })))).toContain("300초");
+    for (const [reason, word] of [["timeout", "300초"], ["check_failed", "검사하지 못해"], ["made_up", "made_up"]]) {
+      const text = textOf(await render(screen("failed", { state: "failed", failure: { reason, path: null } })));
+      expect(text).toContain(word);
+      expect(text).toContain("GitHub 에 쓴 것은 없습니다");
+    }
     expect(textOf(await render(screen("upload_failed", { state: "upload_failed", failure: { reason: "ruleset_mismatch", path: null } })))).toContain("저장소의 보호 규칙이 기대와 달라 멈췄습니다. GitHub 에 쓴 것은 없습니다");
     const open = await render(screen("head_mismatch", { state: "head_mismatch", upload, failure: { reason: "head_mismatch_open", path: null } }));
     expect(textOf(open)).toContain("지금 GitHub 에서 닫으세요");

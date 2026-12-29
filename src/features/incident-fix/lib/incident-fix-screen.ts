@@ -115,7 +115,7 @@ export function fixFailureText(attempt: StoredFixAttempt): string {
   const { reason, path } = failure;
   if (state === "rejected") return `만든 수정이 규칙에 걸려 버렸습니다 — ${REJECTION_TEXTS[reason as FixPatchRejection]}${path === null ? "" : ` ${path}`}`;
   if (state === "upload_failed") return UPLOAD_FAILURE_TEXTS[reason] ?? `PR 을 만들지 못했습니다(${reason}). ${BRANCH_MAY_REMAIN}`;
-  return GENERATION_FAILURE_TEXTS[reason as FixGenerationFailureReason] ?? `고칠 글을 만들지 못했습니다(${reason})`;
+  return `${GENERATION_FAILURE_TEXTS[reason as FixGenerationFailureReason] ?? `고칠 글을 만들지 못했습니다(${reason})`}. ${NOTHING_WRITTEN}`;
 }
 
 /** head_mismatch 인데 PR 을 닫지 못한 것 — 사람이 곧바로 닫아야 한다. */
