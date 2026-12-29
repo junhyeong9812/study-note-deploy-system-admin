@@ -91,6 +91,10 @@ describe("서명 값", () => {
     expect(verifyAnalysisPreviewToken(value, KEY, fields(), NOW)).toEqual({ ok: false, reason: "malformed" });
   });
 
+  it.each(["0", "00", "000"])("시각 앞에 %s 을 붙이면 malformed — 값 하나를 여러 번 쓰지 못한다", (zeros) => {
+    expect(verifyAnalysisPreviewToken(issue().replace(`.${NOW}.`, `.${zeros}${NOW}.`), KEY, fields(), NOW)).toEqual({ ok: false, reason: "malformed" });
+  });
+
   it("빈 키로는 만들지 않는다", () => {
     expect(() => issueAnalysisPreviewToken(" ", { ...fields(), issuedAt: NOW, incidentSince: SINCE })).toThrow();
   });

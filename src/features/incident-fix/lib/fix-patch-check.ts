@@ -56,7 +56,7 @@ const ENCODING_DECLARATION = /^\uFEFF?[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+/;
  * 낱말 목록은 근본이 아니다 — `globals()['pytest_' + 'plugins']` 처럼 돌려 쓰면 지난다. 근본은 기존 테스트를 새 테스트와 다른 프로세스로 돌리는 PR 검사다. */
 const PYTEST_EXTENSION = /pytest_plugins|def[\s\\]+pytest_|(?<![\p{L}\p{M}\p{N}_])_pytest/u;
 
-interface AddedLine {
+export interface AddedLine {
   text: string;
   /** 새 파일의 줄(1부터) */
   line: number;
@@ -195,7 +195,7 @@ function declaresEncoding(content: string): boolean {
 // ── 줄 ───────────────────────────────────────────────────
 
 /** `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. */
-function linesOf(text: string): string[] {
+export function linesOf(text: string): string[] {
   const lines = text.split("\n");
   if (text.endsWith("\n")) lines.pop();
   return lines;
@@ -217,7 +217,7 @@ function addedLinesOf(baseLines: readonly string[], lines: readonly string[]): A
 /** 최장 공통 부분 수열에 들지 않는 새 줄(= diff 가 더한 줄). 더한 줄과 지운 줄의 합이 maximum 을 넘으면 null.
  * Myers 의 O(ND) — 합이 maximum 을 넘는 순간 그치므로 줄이 아주 많은 답에서도 표(줄 수 × 줄 수)를 만들지 않는다.
  * 답이 여럿이면(두 줄이 자리를 바꿈) 그 가운데 하나다 — 옮긴 줄을 빠짐없이 보려면 movedOrAddedLines 를 쓴다. */
-function diffAddedLines(baseLines: readonly string[], lines: readonly string[], maximum: number): AddedLine[] | null {
+export function diffAddedLines(baseLines: readonly string[], lines: readonly string[], maximum: number): AddedLine[] | null {
   const offset = maximum + 1;
   const furthest = new Int32Array(2 * maximum + 3);   // 대각선(옛 자리 − 새 자리)마다 가장 멀리 간 옛 자리
   const earlier: Int32Array[] = [];   // 합이 distance 일 때를 셈하기 직전의 furthest — 길을 되짚는 데 쓴다

@@ -1,6 +1,6 @@
 /** 읽기 목록 · 쓰기 목록 · 새 테스트의 이름. 읽을 수 있다 ≠ 고칠 수 있다. 목록에 없는 것은 모두 안 된다. */
 import { describe, expect, it } from "vitest";
-import { fixProfileFor, incidentTestPath, isEditablePath, readablePaths } from "@/features/incident-fix/lib/fix-profile";
+import { FIX_PROFILES, fixProfileFor, incidentTestPath, isEditablePath, pinnedFilesMatch, readablePaths, type FixProfile, type TreeEntry } from "@/features/incident-fix/lib/fix-profile";
 
 const profile = fixProfileFor("llm")!;
 const HASH = "0123456789ab";
@@ -66,4 +66,27 @@ describe("incidentTestPath", () => {
   it.each(["", "0123456789a", "0123456789AB", "0123456789ab\n", "../../../../x"])("해시의 꼴이 틀림 %j → null", (hash) => {
     expect(incidentTestPath(profile, hash, [])).toBeNull();
   });
+});
+
+describe("pinnedFilesMatch", () => {
+  const readProfile: FixProfile = { ...profile, pinnedBlobs: { "wrapper/Dockerfile": "a".repeat(40) } };
+  const blob = (path: string, sha: string, mode = "100644", type = "blob"): TreeEntry => ({ path, mode, type, sha });
+  const matching = [...Object.entries(profile.githubBlobs).map(([path, sha]) => blob(path, sha)), blob("wrapper/Dockerfile", "a".repeat(40))];
+
+  it(".github 자신이 링크나 하위 모듈로 하나 더 있으면 거짓", () => {
+    expect(pinnedFilesMatch(readProfile, matching)).toBe(true);
+    expect(pinnedFilesMatch(readProfile, [...matching, blob(".GITHUB", "f".repeat(40), "120000")])).toBe(false);
+    expect(pinnedFilesMatch(readProfile, [...matching, blob(".Github", "f".repeat(40), "160000", "commit")])).toBe(false);
+  });
+
+  it.each(matching.map(({ path }) => path))("%s 의 모드가 보통 파일이어도 blob 이 아니면 거짓", (path) => {
+    expect(pinnedFilesMatch(readProfile, matching.map((entry) => (entry.path === path ? { ...entry, type: "commit" } : entry)))).toBe(false);
+  });
+});
+
+it("테스트 폴더는 프로필마다 다르다 — 새 테스트의 경로로 프로필을 되찾을 수 있다", () => {
+  const directories = Object.values(FIX_PROFILES).map(({ testDirectory }) => testDirectory);
+  for (const [index, directory] of directories.entries()) {
+    expect(directories.filter((other, otherIndex) => otherIndex !== index && other.startsWith(directory))).toEqual([]);
+  }
 });

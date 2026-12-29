@@ -2,6 +2,14 @@
  * 읽기 목록과 쓰기 목록은 다르다: 읽기만 하는 파일(contextPaths)은 모델에게 보내되 고치지 못한다. 만들 수 있는 것은 코드가 이름을 정한 테스트 하나다. */
 import type { DeployService } from "@/features/deploys/lib/deploy-history-query";
 
+/** 저장소 트리의 항목 하나 — sha 는 그 항목의 git 해시. */
+export interface TreeEntry {
+  path: string;
+  mode: string;
+  type: string;
+  sha: string;
+}
+
 export interface FixProfile {
   service: DeployService;
   /** 고칠 수 있는 소스의 폴더(끝에 "/") */
@@ -16,6 +24,8 @@ export interface FixProfile {
   testDefinitionPattern: RegExp;
   /** 사람이 읽은 .github/ 의 파일 → blob 해시 */
   githubBlobs: Readonly<Record<string, string>>;
+  /** 검사가 무엇을 도는지 정하는 .github/ 밖의 파일 → 사람이 읽은 blob 해시. 빈 글은 "아직 읽지 않음"이라 늘 다르다 */
+  pinnedBlobs: Readonly<Record<string, string>>;
   /** 검사가 무엇을 도는지 정하는 파일 */
   checkPaths: readonly string[];
   /** 어느 폴더에 있든 검사를 바꾸는 파일 이름 */
@@ -36,9 +46,11 @@ export const FIX_PROFILES: Readonly<Partial<Record<DeployService, FixProfile>>> 
       ".github/workflows/deploy.yml": "e51bdff601338cb0a60a55b02fdf52a4d17de03f",
       ".github/workflows/pr-check.yml": "e3f37d248f5c2ee1022cdea88211fcaf2ed87ee6",
     },
+    // 사람이 두 파일을 읽은 뒤에 해시를 넣는다. 비어 있는 동안에는 pinnedFilesMatch 가 늘 거짓이다
+    pinnedBlobs: { "wrapper/Dockerfile": "", "wrapper/run_tests.py": "" },
     checkPaths: [
       "wrapper/Dockerfile", "wrapper/Dockerfile.dockerignore", "wrapper/.dockerignore",
-      "wrapper/requirements.txt", "wrapper/requirements-dev.txt", "wrapper/pyproject.toml",
+      "wrapper/requirements.txt", "wrapper/requirements-dev.txt", "wrapper/pyproject.toml", "wrapper/run_tests.py",
     ],
     checkNames: ["conftest.py", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"],
   },
@@ -70,6 +82,26 @@ export function readablePaths(profile: FixProfile, entries: readonly { path: str
 export function isEditablePath(profile: FixProfile, path: string): boolean {
   const name = path.slice(path.lastIndexOf("/") + 1).toLowerCase();
   return isAppSource(profile, path) && !profile.checkNames.some((checkName) => checkName.toLowerCase() === name);
+}
+
+const GITHUB_DIRECTORY = ".github";
+
+/** 검사의 정의가 사람이 읽은 것과 같은가 — `.github/` 아래는 파일이 하나 더 있어도 다르고, 그 밖의 정해진 파일은 저마다 같아야 한다. */
+export function pinnedFilesMatch(profile: FixProfile, entries: readonly TreeEntry[]): boolean {
+  const githubEntries = entries.filter(({ path, type }) => {
+    const lowered = path.toLowerCase();
+    return type !== "tree" && (lowered === GITHUB_DIRECTORY || lowered.startsWith(`${GITHUB_DIRECTORY}/`));   // `.github` 자신이 링크인 것도 센다
+  });
+  return githubEntries.length === Object.keys(profile.githubBlobs).length
+    && holdsBlobs(githubEntries, profile.githubBlobs) && holdsBlobs(entries, profile.pinnedBlobs);
+}
+
+/** 정해진 경로마다 보통 파일이 꼭 하나 있고 해시가 같은가. 빈 해시는 무엇과도 같지 않다. */
+function holdsBlobs(entries: readonly TreeEntry[], blobs: Readonly<Record<string, string>>): boolean {
+  return Object.entries(blobs).every(([wantedPath, wantedSha]) => {
+    const found = entries.filter(({ path }) => path === wantedPath);
+    return wantedSha !== "" && found.length === 1 && found[0].type === "blob" && REGULAR_FILE_MODES.has(found[0].mode) && found[0].sha === wantedSha;
+  });
 }
 
 const INCIDENT_HASH = /^[0-9a-f]{12}$/;
