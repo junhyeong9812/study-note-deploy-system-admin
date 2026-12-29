@@ -19,6 +19,16 @@ it.each([["원인", { cause: `앞 ${BOUNDARY} 뒤` }], ["대처법", { remedy: B
   expect(build(change)).toEqual({ ok: false, reason: "boundary_in_data" });
 });
 
+it("원인과 대처법의 보이지 않는 글자는 U+FFFD 로 드러낸다 — 소스는 그대로", () => {
+  const hidden = ["\u200B", "\u00AD", "\u2060", "\uFEFF", "\uFE0F", "\u3164", "\u{E0041}"];
+  const text = `앞${hidden.join("가")}뒤`;
+  const built = build({ cause: text, remedy: text, files: [{ path: API_PATH, content: "a = '\u200B'\n" }] });
+  if (!built.ok) throw new Error(built.reason);
+  const shown = `앞${hidden.map(() => "\uFFFD").join("가")}뒤`;
+  expect(built.prompt).toContain(`원인:\n${shown}\n대처법:\n${shown}\n`);
+  expect(built.prompt).toContain("a = '\u200B'");
+});
+
 it("상한도 넘었으면 표지를 먼저 알린다", () => {
   expect(build({ files: [{ path: API_PATH, content: `${BOUNDARY}${"a".repeat(60_000)}\n` }] })).toEqual({ ok: false, reason: "boundary_in_data" });
 });
