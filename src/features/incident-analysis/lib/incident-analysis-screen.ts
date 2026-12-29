@@ -32,6 +32,7 @@ export const INCIDENT_ANALYSIS_TEXT = {
   remedy: "대처법",
   recommendedAction: "권하는 조치(표시일 뿐 — 실행하지 않습니다)",
   toIncident: "문제 화면으로",
+  fixLink: "수정하기",
   /** POST — 미리볼 때와 그 문제의 "언제부터"가 다르다(닫혔다 다시 열림 — 명세 ⑫ §21 3) */
   reopened: "문제가 다시 열렸습니다 — 미리보기를 다시 여세요",
   /** POST — 이미 한 번 보낸 미리보기(명세 ⑫ §21 4) */
@@ -91,6 +92,8 @@ export interface IncidentAnalysisScreenData {
   history: AnalysisHistoryView;
   /** preview=1 이고 문제가 열려 있을 때만 */
   preview: AnalysisPreviewState | null;
+  /** "수정하기" 의 주소 — 수정 제안을 부를 수 있을 때만 */
+  fixHref?: string | null;
 }
 
 export type IncidentAnalysisScreenOutcome =

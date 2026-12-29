@@ -111,6 +111,7 @@ function ScreenBody({ data }: { data: IncidentAnalysisScreenData }) {
       <p className={styles.note} role="note">{INCIDENT_ANALYSIS_TEXT.disclaimer}</p>
       {!history.ok && <p className={styles.failure}>{history.reason === "store_unavailable" ? INCIDENT_ANALYSIS_TEXT.storeUnavailable : INCIDENT_ANALYSIS_TEXT.notConfigured}</p>}
       {canRequest && preview === null && <p><a href={incidentAnalysisHref(data.incidentId, true)}>{INCIDENT_ANALYSIS_TEXT.requestLink}</a></p>}
+      {data.fixHref && <p><a href={data.fixHref}>{INCIDENT_ANALYSIS_TEXT.fixLink}</a></p>}
       {preview !== null && preview.kind === "ready" && <PreviewBlock incidentId={data.incidentId} view={preview.view} />}
       {preview !== null && preview.kind === "unavailable" && <p className={styles.failure}>{preview.text}</p>}
       {history.ok && entries.length === 0 && <p className={parts.empty}>{INCIDENT_ANALYSIS_TEXT.noAnalysis}</p>}
