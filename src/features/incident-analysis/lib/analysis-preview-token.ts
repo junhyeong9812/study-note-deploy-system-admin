@@ -28,7 +28,8 @@ const ISSUED_AT_PATTERN = /^\d{1,16}$/;
 const SINCE_FIELD_PATTERN = /^(-|s[A-Za-z0-9_-]*)$/;
 const SIGNATURE_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 
-function sinceField(incidentSince: string | null): string {
+/** since 칸 — 없음(`-`)과 빈 글(`s`)이 다르고, 글자가 다른 칸이나 줄과 섞이지 않는다. */
+export function sinceField(incidentSince: string | null): string {
   return incidentSince === null ? "-" : `s${Buffer.from(incidentSince, "utf8").toString("base64url")}`;
 }
 
