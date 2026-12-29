@@ -30,7 +30,7 @@ function profileOfTestPath(testPath: string): FixProfile {
   return profile;
 }
 
-/** 한도의 수는 fix-patch-check.ts · fix-answer.ts 와 같아야 한다(fix-prompt.test.ts 가 견준다). */
+/** 한도의 수는 fix-patch-check.ts · fix-answer.ts 와 같아야 한다(fix-prompt.contract.test.ts 가 견준다). */
 function instructionLines({ appRoot, appExtension }: FixProfile, testPath: string): string[] {
   return [
     "너는 운영 중인 서비스의 오류를 고치는 수정안을 쓴다. 파일을 고치거나 명령을 돌리지 않는다. 고칠 글만 답한다.",

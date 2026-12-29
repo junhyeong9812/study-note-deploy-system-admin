@@ -42,10 +42,10 @@ export type FixPatchResult =
   | { ok: true; files: FixedFile[]; addedLines: number; removedLines: number; cautions: FixCaution[] }
   | { ok: false; reason: FixPatchRejection; path: string | null };
 
-export const APP_FILES_MAXIMUM = 3;
-export const CHANGED_LINES_MAXIMUM = 120;
-export const TEST_LINES_MAXIMUM = 200;
-export const LINE_MAXIMUM_LENGTH = 300;
+const APP_FILES_MAXIMUM = 3;
+const CHANGED_LINES_MAXIMUM = 120;
+const TEST_LINES_MAXIMUM = 200;
+const LINE_MAXIMUM_LENGTH = 300;
 const LEAK_WINDOW_LENGTH = 20;
 /** 탭 · 줄바꿈 밖의 제어 문자 · 서식 문자(방향 · 폭 없음) · 줄 구분 · 보이지 않는 글자(이형 선택자 · 한글 채움 글자 · 빈 점자 — 이모지에 붙는 U+FE0F 도).
  * 짝 없는 서로게이트는 올릴 때 다른 글자로 바뀌므로 함께 막는다. */
