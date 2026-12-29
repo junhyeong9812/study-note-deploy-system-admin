@@ -53,6 +53,8 @@ describe("diff 를 접는 법", () => {
 
   it("여섯까지는 보이고 일곱부터 접는다 · 바뀐 줄은 접지 않는다", () => {
     expect(view(`${lines(0, 6)}old\n${lines(10, 7)}`, `${lines(0, 6)}new\n${lines(10, 7)}`).blocks.map(({ folded, lines: { length } }) => [folded, length])).toEqual([[false, 6], [false, 2], [true, 7]]);
+    expect(view(lines(0, 9), lines(20, 9)).blocks.map(({ folded, lines: { length } }) => [folded, length])).toEqual([[false, 18]]);
+    expect(fixFileView({ path: TEST_PATH, kind: "added", content: lines(0, 9) }, null, []).blocks.map(({ folded }) => folded)).toEqual([false]);
   });
 
   it("맞바꾼 두 묶음 — 검사가 짚은 줄을 품은 묶음은 접지 않는다", () => {

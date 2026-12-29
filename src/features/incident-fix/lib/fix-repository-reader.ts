@@ -112,11 +112,10 @@ function blobSha(bytes: Uint8Array): string {
   return createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex");
 }
 
-/** blob 응답 → 글. 해시가 다르거나 UTF-8 이 아니면 null. */
+/** blob 응답 → 글. 해시가 다르거나 UTF-8 이 아니면 null. 다시 인코딩한 것의 해시를 보므로, 받은 바이트가 다른 것과 읽다가 바뀐 것이 함께 걸린다. */
 function blobTextOf(json: unknown, sha: string): string | null {
   if (!isRecord(json) || json.encoding !== "base64" || typeof json.content !== "string") return null;
   const bytes = Buffer.from(json.content, "base64");
-  if (blobSha(bytes) !== sha) return null;
   let text: string;
   try {
     text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
