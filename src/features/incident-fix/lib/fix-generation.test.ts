@@ -21,8 +21,10 @@ function answered(raw: Record<string, unknown>): FixRunResult {
   return { kind: "answered", answer: parseFixAnswer(raw)!, raw: raw as unknown as RawFixAnswer };
 }
 
-function setUp() {
-  const store = createFixStore({ redis: new FakeRedis(state), clock: () => now });
+function setUp(breakRedis: (redis: FakeRedis) => void = () => undefined) {
+  const redis = new FakeRedis(state);
+  breakRedis(redis);
+  const store = createFixStore({ redis, clock: () => now });
   const generation = createFixGeneration({
     store, clock: () => now, runFix: (prompt, requestId) => run(prompt, requestId), newRequestId: () => `fix-${nextId++}`,
     log: (requestId, message, level) => { logs.push(`${level} ${requestId} ${message}`); },
@@ -111,12 +113,35 @@ describe("한 문제에 하나", () => {
     expect(runs).toHaveBeenCalledTimes(1);
   });
 
-  it.each([0, 1, 2, 3, 4, 5])("Redis 가 명령 %i개 뒤에 멈추면 부르지 않는다", async (commands) => {
+  it.each([0, 1, 2])("Redis 가 명령 %i개 뒤에 멈추면 부르지 않는다", async (commands) => {
     const runs = vi.fn(async () => answered(rawFixAnswer()));
     run = runs;
     state.downAfterCommands = commands;
     expect(await setUp().generation.start(request())).toEqual({ kind: "store_unavailable" });
     expect(runs).not.toHaveBeenCalled();
+  });
+
+  it.each([["lrange"], ["del"], ["ltrim"], ["pexpire"]])("기록과 목록을 적은 뒤 정리(%s)만 못 하면 시작한 것이고 로그에 남긴다", async (command) => {
+    const full = setUp();
+    for (let count = 0; count < 5; count += 1) { await full.generation.start(request()); await full.generation.whenIdle(); }
+    logs = [];
+    const { store, generation } = setUp((redis) => {
+      const original = redis[command as "ltrim"].bind(redis) as (...parts: unknown[]) => Promise<"OK">;
+      Object.assign(redis, { [command]: async (...parts: unknown[]) => {
+        if (String(parts[0]).includes(":lock")) return original(...parts);
+        throw new Error("connect ECONNREFUSED");
+      } });
+    });
+    expect(await generation.start(request())).toEqual({ kind: "started", requestId: "fix-6" });
+    await generation.whenIdle();
+    expect(logs[0]).toBe(`warning fix-6 incident-fix:history_not_trimmed incident=${INCIDENT}`);
+    if (command !== "lrange") expect(await store.history(INCIDENT)).toMatchObject({ entries: [{ status: "ready", attempt: { requestId: "fix-6" } }, {}, {}, {}, {}] });
+  });
+
+  it("목록에 적지 못한 기록은 남기지 않는다", async () => {
+    const { generation } = setUp((redis) => { redis.lpush = async () => { throw new Error("connect ECONNREFUSED"); }; });
+    expect(await generation.start(request())).toEqual({ kind: "store_unavailable" });
+    expect([...state.strings.keys(), ...state.lists.keys()]).toEqual([]);
   });
 
   it("결과를 적지 못하면 error 로 알리고, 420초 뒤 끊김으로 보인다", async () => {
@@ -171,11 +196,14 @@ describe("저장", () => {
     expect(await readBack({ state: "uploading", upload: { ...upload, startedAt: new Date(now - 179_999).toISOString() } })).toBe("uploading");
     expect(await readBack({ state: "uploading", upload: { ...upload, startedAt: new Date(now - 180_000).toISOString() } })).toBe("upload_interrupted");
     expect(await readBack({ state: "upload_failed", upload, failure })).toBe("upload_failed");
-    expect(await readBack({ state: "opened", upload: { ...upload, pullRequest } })).toBe("opened");
+    const uploaded = { ...upload, commit: BASE_COMMIT, pullRequest };
+    expect(await readBack({ state: "opened", upload: uploaded })).toBe("opened");
+    expect(await readBack({ state: "head_mismatch", upload: uploaded, failure })).toBe("head_mismatch");
     for (const fields of [
       { answer: null }, { answer: NO_FIX_ANSWER }, { answer: rawFixAnswer({ extra: 1 }) }, { failure }, { upload }, { version: 2 }, { incidentId: "errors:backend" }, { baseCommit: "main" },
-      { service: "nothing" }, { analysis: { requestId: "x", answer: {} } }, { state: "opened", upload }, { state: "failed", failure }, { state: "generating" }, { state: "unknown" },
-      { state: "opened", upload: { ...upload, pullRequest: { number: 3, url: "javascript:alert(1)" } } }, { state: "rejected", answer: null, failure: { reason: "made_up", path: null } },
+      { service: "nothing" }, { analysis: { requestId: "x", answer: {} } }, { state: "opened", upload }, { state: "opened", upload: { ...uploaded, commit: null } }, { state: "opened", upload: { ...uploaded, pullRequest: null } },
+      { state: "head_mismatch", failure, upload: { ...uploaded, commit: null } }, { state: "head_mismatch", failure, upload: { ...uploaded, pullRequest: null } }, { state: "failed", failure }, { state: "generating" }, { state: "unknown" },
+      { state: "opened", upload: { ...uploaded, pullRequest: { number: 3, url: "javascript:alert(1)" } } }, { state: "rejected", answer: null, failure: { reason: "made_up", path: null } },
     ]) expect(await readBack(fields), JSON.stringify(fields)).toBe("unreadable");
   });
 });

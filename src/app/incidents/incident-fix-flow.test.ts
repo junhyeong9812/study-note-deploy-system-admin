@@ -475,6 +475,36 @@ describe("보내기", () => {
   });
 });
 
+describe("저장소가 도중에 멈출 때", () => {
+  it("잠금만 남았으면 시작했다고 하지 않는다 — 7분 뒤에는 시작한다", async () => {
+    const [first, second] = [await preview(), await preview()];
+    const { commands } = SHARED_FAKE_REDIS_STATE;
+    const lockKey = incidentFixKeys(LLM).lock;
+    // 잠금은 잡고 기록은 적지 못하게: 잠금 명령이 지나간 다음에 멈춘다
+    const push = commands.push.bind(commands);
+    commands.push = (...items) => {
+      if (items.includes(`set ${lockKey}`)) SHARED_FAKE_REDIS_STATE.downAfterCommands = 0;
+      return push(...items);
+    };
+    const failed = await post(first);
+    commands.push = push;
+    SHARED_FAKE_REDIS_STATE.down = false;
+    SHARED_FAKE_REDIS_STATE.downAfterCommands = null;
+    expect(failed.status).toBe(503);
+    expect(await failed.text()).toContain(INCIDENT_FIX_TEXT.startFailed);
+    const again = await post(first);
+    expect(again.status).toBe(409);
+    expect(await again.text()).toContain("없으면 시작하지 못한 것");
+    const held = await post(second);
+    expect(held.status).toBe(409);
+    expect(await held.text()).toContain("다른 요청이 잠금을 쥐고 있습니다. 길면 7분 뒤 다시 요청하세요");
+    expect(consoleLines.at(-1)).toContain("incident-fix:lock_held");
+    expect(textOf(await renderFix())).toContain(INCIDENT_FIX_TEXT.noAttempt);
+    vi.setSystemTime(NOW + 7 * MINUTE);
+    expect((await post(await preview())).status).toBe(303);
+  });
+});
+
 describe("저장된 것을 다시 볼 때", () => {
   it("열린 PR 의 머리가 올린 커밋이 아니면 그 검사를 이 수정의 것으로 보이지 않는다", async () => {
     await post(await preview());

@@ -545,7 +545,8 @@ describe("한 번만 · 잠금", () => {
   it("올리기가 잡은 잠금이면 새로 만들지 않는다 — 잠금은 하나를 함께 쓴다", async () => {
     seedAnalysis();
     SHARED_FAKE_REDIS_STATE.strings.set(fixKeys().lock, { value: "fix-uploading", expiresAt: NOW + 3 * MINUTE });
-    expect((await postStart({ ...(await previewFields()) })).status).toBe(303);
+    expect((await postStart({ ...(await previewFields()) })).status).toBe(409);   // 보일 기록이 없는데 화면으로 보내면 시작한 것처럼 보인다
+    expect(fixLogs("lock_held")).toHaveLength(1);
     expect(runner.calls).toEqual([]);
     expect(storedAttempts()).toEqual([]);
     expect(lockHolder()).toBe("fix-uploading");

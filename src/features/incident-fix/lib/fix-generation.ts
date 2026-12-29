@@ -121,12 +121,14 @@ export function createFixGeneration(options: FixGenerationOptions): FixGeneratio
         version: 1, requestId, incidentId, incidentSince, requestedBy, startedAt: new Date(startedAtMilliseconds).toISOString(), finishedAt: null, durationMilliseconds: null,
         service, baseCommit, testPath, analysis, prompt, state: "generating", failure: null, answer: null, upload: null,
       };
+      let trimmed: boolean;
       try {
-        await store.addAttempt(attempt);
+        ({ trimmed } = await store.addAttempt(attempt));
       } catch {
         await store.releaseLock(incidentId, requestId).catch(() => undefined);
         return unavailable();
       }
+      if (!trimmed) log(requestId, `incident-fix:history_not_trimmed incident=${incidentId}`, "warning");
       log(requestId, `incident-fix:generation_started incident=${incidentId} base=${baseCommit.slice(0, 12)} characters=${request.characters}`, "info");
       const work = runInBackground(attempt, request, startedAtMilliseconds);
       running.add(work);

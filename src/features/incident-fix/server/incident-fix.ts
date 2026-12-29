@@ -330,6 +330,19 @@ function refusalPage(status: number, word: string, detail: string, incidentId: s
   return new Response(html, { status, headers: { "Content-Type": "text/html; charset=utf-8", ...NO_STORE_HEADERS } });
 }
 
+const RUN_LOOKUP_ATTEMPTS = 3;
+const RUN_LOOKUP_INTERVAL_MILLISECONDS = 100;
+
+/** 잠금을 쥔 쪽의 시도가 화면에 보이는가 — 잠금만 남았으면 보일 것이 없다. 방금 잡은 쪽은 아직 적는 중일 수 있어 몇 번 본다. */
+async function isRunVisible(store: FixStore, incidentId: string): Promise<boolean> {
+  for (let attempt = 1; ; attempt += 1) {
+    const history = await store.history(incidentId);
+    if (history.ok && history.entries.some((entry) => entry.kind === "attempt" && isFixInProgress(entry.status))) return true;
+    if (attempt === RUN_LOOKUP_ATTEMPTS) return false;
+    await new Promise((resolve) => { setTimeout(resolve, RUN_LOOKUP_INTERVAL_MILLISECONDS); });
+  }
+}
+
 export async function incidentFixStartResponse(request: Request): Promise<Response> {
   return inRequestScope(async () => {
     const config = readServerConfig();
@@ -383,7 +396,8 @@ export async function incidentFixStartResponse(request: Request): Promise<Respon
       incidentId, incidentSince: subject.incident.since, requestedBy: `admin:${config.adminUser}`, service: profile.service, baseCommit: snapshot.commit, testPath,
       analysis: subject.analysis, prompt, characters, source: { profile, baseFiles: snapshot.files, basePaths: filePathsOf(snapshot.entries) },
     });
-    if (started.kind === "store_unavailable") return refuse(503, "store_unavailable", INCIDENT_FIX_TEXT.storeUnavailable);
+    if (started.kind === "store_unavailable") return refuse(503, "store_unavailable", INCIDENT_FIX_TEXT.startFailed);
+    if (started.kind === "already_running" && !await isRunVisible(store, incidentId)) return refuse(409, "lock_held", INCIDENT_FIX_TEXT.lockHeld);
     return new Response(null, { status: 303, headers: { Location: incidentFixHref(incidentId), ...NO_STORE_HEADERS } });
   });
 }

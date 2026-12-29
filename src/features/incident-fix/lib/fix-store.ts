@@ -71,8 +71,8 @@ export interface FixStore {
   acquireLock(incidentId: string, requestId: string, milliseconds: number): Promise<"acquired" | "held" | "store_unavailable">;
   /** 자기 것일 때만 푼다. 닿지 못하면 거부한다 */
   releaseLock(incidentId: string, requestId: string): Promise<void>;
-  /** 새 시도를 적고 목록 앞에 둔다(밀려난 시도는 지운다). 닿지 못하면 거부한다 */
-  addAttempt(attempt: StoredFixAttempt): Promise<void>;
+  /** 새 시도를 적고 목록 앞에 둔다. 거기까지 못 하면 거부한다. 뒤의 정리(밀려난 시도 지우기 · 자르기 · 수명)만 못 했으면 trimmed 가 거짓이다 */
+  addAttempt(attempt: StoredFixAttempt): Promise<{ trimmed: boolean }>;
   writeAttempt(attempt: StoredFixAttempt): Promise<void>;
   /** 최근 것부터 */
   history(incidentId: string): Promise<FixHistory>;
@@ -137,6 +137,7 @@ function analysisOf(value: unknown): StoredFixAttempt["analysis"] | null {
 /** 상태마다 있어야 하는 칸 — 어긋나면 어느 쪽이 맞는지 알 수 없다. */
 function matchesState(state: FixState, failure: StoredFixAttempt["failure"], answer: FixAnswer | null, upload: StoredFixUpload | null): boolean {
   const isFix = answer?.decision === "fix";
+  const isUploaded = upload !== null && upload.commit !== null && upload.pullRequest !== null;
   switch (state) {
     case "generating": return failure === null && answer === null && upload === null;
     case "failed": return failure !== null && answer === null && upload === null;
@@ -145,8 +146,8 @@ function matchesState(state: FixState, failure: StoredFixAttempt["failure"], ans
     case "ready": return failure === null && isFix && upload === null;
     case "uploading": return failure === null && isFix && upload !== null;
     case "upload_failed": return failure !== null && isFix && upload !== null;
-    case "opened": return failure === null && isFix && upload !== null && upload.pullRequest !== null;
-    case "head_mismatch": return isFix && upload !== null && upload.pullRequest !== null;
+    case "opened": return failure === null && isFix && isUploaded;
+    case "head_mismatch": return isFix && isUploaded;
   }
 }
 
@@ -197,14 +198,25 @@ export function createFixStore({ redis, clock }: { redis: AnalysisRedisCommands;
       if (await redis.get(lock) === requestId) await redis.del(lock);
     },
 
+    /** 읽는 쪽은 목록으로만 기록을 찾으므로 목록에 넣는 순간이 시작이다 — 그 앞에서 멈추면 아무것도 보이지 않고, 그 뒤에서 멈추면 시작한 것이다. */
     async addAttempt(attempt) {
       const keys = incidentFixKeys(attempt.incidentId);
       await writeAttempt(attempt);
-      await redis.lpush(keys.history, attempt.requestId);
-      const evicted = await redis.lrange(keys.history, FIX_HISTORY_LIMIT, -1);
-      if (evicted.length > 0) await redis.del(...evicted.map((requestId) => keys.attempt(requestId)));
-      await redis.ltrim(keys.history, 0, FIX_HISTORY_LIMIT - 1);
-      await redis.pexpire(keys.history, FIX_RETENTION_MILLISECONDS);
+      try {
+        await redis.lpush(keys.history, attempt.requestId);
+      } catch (error) {
+        await redis.del(keys.attempt(attempt.requestId)).catch(() => undefined);
+        throw error;
+      }
+      try {
+        const evicted = await redis.lrange(keys.history, FIX_HISTORY_LIMIT, -1);
+        if (evicted.length > 0) await redis.del(...evicted.map((requestId) => keys.attempt(requestId)));
+        await redis.ltrim(keys.history, 0, FIX_HISTORY_LIMIT - 1);
+        await redis.pexpire(keys.history, FIX_RETENTION_MILLISECONDS);
+        return { trimmed: true };
+      } catch {
+        return { trimmed: false };   // 다음 시도가 다시 정리한다
+      }
     },
 
     writeAttempt,
