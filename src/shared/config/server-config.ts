@@ -33,6 +33,13 @@ export interface ServerConfig {
   /** 실행 자리의 **호출용** 비밀값(X-Claude-Runner-Secret — 문제 화면의 분석 POST /runs) — **선택**: 비면 분석을 시작하지 않는다(503 "설정 없음").
    * 설정용 비밀값과 다른 값. 머리글로만 싣고 로그 · 응답 · 오류 문구에 내지 않는다. */
   claudeRunnerCallSecret: string;
+  /** 수정 제안을 어디까지 켤까 — `propose`(고칠 글까지) · `pull_request`(PR 까지). **선택**: 비었거나 모르는 값이면 꺼짐. */
+  fixMode: string;
+  /** 수정 제안을 올리는 GitHub App 의 ID · 설치 ID · 개인 키(PEM 의 base64) — **선택**: 하나라도 쓸 수 없으면 올리기가 꺼진다.
+   * 키는 로그 · 응답 · 오류 문구에 내지 않는다. */
+  fixGithubAppId: string;
+  fixGithubInstallationId: string;
+  fixGithubPrivateKeyBase64: string;
   /** 주인 표시(쿠키 study_owner)의 서명 열쇠 — **선택**: 비면 표시를 만들지 않는다("설정 없음"). backend 와 같은 값이라 글자 **그대로** 읽는다(다듬지 않는다 — 다듬으면 서명이 backend 와 달라진다).
    * 값은 로그 · 응답 · 오류 문구에 내지 않는다. */
   ownerCookieSecret: string;
@@ -73,6 +80,10 @@ export function readServerConfig(): ServerConfig {
     claudeRunnerUrl: environmentValue("CLAUDE_RUNNER_URL"),
     claudeRunnerSettingsSecret: environmentValue("CLAUDE_RUNNER_SETTINGS_SECRET"),
     claudeRunnerCallSecret: environmentValue("CLAUDE_RUNNER_SECRET"),
+    fixMode: environmentValue("FIX_MODE"),
+    fixGithubAppId: environmentValue("FIX_GITHUB_APP_ID"),
+    fixGithubInstallationId: environmentValue("FIX_GITHUB_INSTALLATION_ID"),
+    fixGithubPrivateKeyBase64: environmentValue("FIX_GITHUB_PRIVATE_KEY_BASE64"),
     ownerCookieSecret: process.env.OWNER_COOKIE_SECRET ?? "",
     ownerCookieDomain: environmentValue("OWNER_COOKIE_DOMAIN"),
     accountAdminSecret: environmentValue("ACCOUNT_ADMIN_SECRET"),

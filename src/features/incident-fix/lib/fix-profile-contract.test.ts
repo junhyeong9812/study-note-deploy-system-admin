@@ -26,7 +26,7 @@ describe("프로필", () => {
         ".github/workflows/deploy.yml": "e51bdff601338cb0a60a55b02fdf52a4d17de03f",
         ".github/workflows/pr-check.yml": "e3f37d248f5c2ee1022cdea88211fcaf2ed87ee6",
       },
-      pinnedBlobs: { "wrapper/Dockerfile": "", "wrapper/run_tests.py": "" },
+      pinnedBlobs: { "wrapper/Dockerfile": "80676efdb6e0784ad79544aaff3b08ed5fc58c38", "wrapper/run_tests.py": "8ccb7b748ce5b370a9ad504c5040e00dd8ffa072" },
       checkPaths: ["wrapper/Dockerfile", "wrapper/Dockerfile.dockerignore", "wrapper/.dockerignore", "wrapper/requirements.txt", "wrapper/requirements-dev.txt", "wrapper/pyproject.toml", "wrapper/run_tests.py"],
       checkNames: ["conftest.py", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"],
     });

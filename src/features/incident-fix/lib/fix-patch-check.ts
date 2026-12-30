@@ -35,7 +35,7 @@ export interface FixCaution {
   line: number;
 }
 
-export type FixCautionKind = "import" | "environment" | "process" | "network" | "file" | "test_aware" | "test_control" | "wide_blank" | "end_newline";
+export type FixCautionKind = "import" | "environment" | "process" | "network" | "file" | "test_aware" | "test_control" | "wide_blank" | "special_blank" | "trailing_blank" | "right_to_left" | "end_newline";
 /** `ok` 는 "규칙에 걸리지 않았다"이지 "안전하다"가 아니다. `cautions` 가 비어도 같다 — 정해진 글자만 찾으므로
  * `getattr(__builtins__, 'ev' + 'al')` 처럼 돌려 쓴 코드는 주의 없이 지난다. 사람이 diff 를 읽는 겹을 대신하지 않는다. */
 export type FixPatchResult =
@@ -113,7 +113,7 @@ export function checkFixPatch(input: FixPatchInput): FixPatchResult {
     removedCount += baseLines.length - (lines.length - forward.length);
     appFiles.push({
       path, kind: "modified", content, addedLines: addedLinesOf(baseLines, lines), diffLines: movedOrAddedLines(baseLines, lines, forward, CHANGED_LINES_MAXIMUM),
-      endNewlineChanged: base.endsWith("\n") !== content.endsWith("\n"),
+      endNewlineChanged: content !== "" && base.endsWith("\n") !== content.endsWith("\n"),   // 비게 되는 파일은 줄이 없다 — 화면이 비게 된다고 따로 적는다
     });
   }
   const allTestLines = testLines.map((text, index) => ({ text, line: index + 1 }));
@@ -194,8 +194,9 @@ function declaresEncoding(content: string): boolean {
 
 // ── 줄 ───────────────────────────────────────────────────
 
-/** `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. */
+/** `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. 빈 글은 0줄이다. */
 export function linesOf(text: string): string[] {
+  if (text === "") return [];
   const lines = text.split("\n");
   if (text.endsWith("\n")) lines.pop();
   return lines;
@@ -326,6 +327,11 @@ const CAUTION_PATTERNS: readonly { kind: FixCautionKind; pattern: RegExp; appOnl
 /** 이어진 빈칸이 이만큼이면 뒤의 코드가 화면 밖으로 밀릴 수 있다(탭은 여덟 칸으로 센다). */
 const WIDE_BLANK = /\p{White_Space}{40}/u;
 const TAB_WIDTH = 8;
+/** ASCII 가 아닌 공백(NBSP · 전각 빈칸) — 화면에서는 보통의 빈칸과 같아 보이지만 Python 에서는 다른 글자다. */
+export const SPECIAL_BLANKS = /[^\P{White_Space}\u0000-\u007F]/gu;
+export const TRAILING_BLANK = /\p{White_Space}+$/u;
+/** 오른쪽에서 왼쪽으로 쓰는 글자(Bidi_Class R · AL · AN)가 있는 구역 — 정규식에 그 성질이 없어 구역으로 적는다. 구역 안의 부호 · 숫자 몇도 함께 걸린다. */
+const RIGHT_TO_LEFT = /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{10800}-\u{10FFF}\u{1E800}-\u{1EFFF}]/u;
 
 function cautionsOf(file: CheckedFile): FixCaution[] {
   const { path } = file;
@@ -335,6 +341,9 @@ function cautionsOf(file: CheckedFile): FixCaution[] {
       .filter(({ pattern, appOnly }) => (file.kind === "modified" || !appOnly) && (pattern.test(text) || pattern.test(normalized)))
       .map(({ kind }) => kind);
     if (WIDE_BLANK.test(text.replaceAll("\t", " ".repeat(TAB_WIDTH)))) kinds.push("wide_blank");
+    if (text.search(SPECIAL_BLANKS) >= 0) kinds.push("special_blank");
+    if (TRAILING_BLANK.test(text)) kinds.push("trailing_blank");
+    if (RIGHT_TO_LEFT.test(text)) kinds.push("right_to_left");
     return kinds.map((kind) => ({ kind, path, line }));
   });
   if (file.endNewlineChanged) cautions.push({ kind: "end_newline", path, line: linesOf(file.content).length });   // 줄의 수에는 드러나지 않는 차이

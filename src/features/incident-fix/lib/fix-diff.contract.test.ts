@@ -1,12 +1,13 @@
 /** 화면용 diff — 사람이 올리기 전에 읽는 것이라 빠지거나 지어낸 줄이 있으면 안 된다.
  * 세 성질: `same`+`removed` = 옛 줄 · `same`+`added` = 새 줄 · 더한 수와 지운 수 = checkFixPatch 의 addedLines · removedLines.
- * 줄은 `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. 그래서 빈 글은 빈 줄 하나다(패치 검사와 같다). */
+ * 줄은 `\n` 으로 나누고, 글이 `\n` 으로 끝나면 마지막 빈 조각은 세지 않는다. 빈 글은 0줄이다(패치 검사와 같다). */
 import { describe, expect, it } from "vitest";
 import { lineDiff } from "@/features/incident-fix/lib/fix-diff";
 import { checkFixPatch } from "@/features/incident-fix/lib/fix-patch-check";
 import { VALIDATE_PATH, accepted, patchInput } from "@/features/incident-fix/lib/incident-fix-test-fakes";
 
 function linesOf(text: string): string[] {
+  if (text === "") return [];
   const lines = text.split("\n");
   if (text.endsWith("\n")) lines.pop();
   return lines;
@@ -88,8 +89,8 @@ describe("정해진 입력", () => {
   });
 
   it.each([
-    ["파일을 비움 — 남는 빈 줄 하나를 더한 것으로 센다", "a\nb\n", "", 1, 2],
-    ["빈 줄이 있던 파일을 비움", "a\n\nb\n", "", 0, 2],
+    ["파일을 비움 — 지운 줄뿐이다", "a\nb\n", "", 0, 2],
+    ["빈 줄이 있던 파일을 비움", "a\n\nb\n", "", 0, 3],
     ["빈 글과 빈 글", "", "", 0, 0],
     ["모두 바뀜", "a\nb\n", "c\nd\n", 2, 2],
     ["빈 줄 하나를 더함", "a\nb\n", "a\n\nb\n", 1, 0],

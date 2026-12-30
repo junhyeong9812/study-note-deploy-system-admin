@@ -67,10 +67,17 @@ function fileLines({ path, content }: { path: string; content: string }, boundar
   return content.endsWith("\n") ? [start, content.slice(0, -1), end] : [start, content, `${end} (끝 줄바꿈 없음)`];
 }
 
+/** 보이지 않는 글자(폭 없는 글자 · 방향 바꾸기 · 이형 선택자) — 미리보기를 읽는 사람이 모르는 글이 Claude 에게 가지 않게 드러낸다. */
+const INVISIBLE_CHARACTER = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+
+function analysisField(text: string): string {
+  return maskForAnalysis(text).text.replace(INVISIBLE_CHARACTER, "\uFFFD");
+}
+
 export function buildFixPrompt(input: FixPromptInput): FixPromptResult {
   const { files, testPath, boundary } = input;
-  const cause = maskForAnalysis(input.cause).text;
-  const remedy = maskForAnalysis(input.remedy).text;
+  const cause = analysisField(input.cause);
+  const remedy = analysisField(input.remedy);
   if ([cause, remedy, ...files.flatMap(({ path, content }) => [path, content])].some((text) => text.includes(boundary))) return { ok: false, reason: "boundary_in_data" };
   const prompt = [
     ...instructionLines(profileOfTestPath(testPath), testPath),

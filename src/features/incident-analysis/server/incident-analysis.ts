@@ -17,15 +17,17 @@ import { escapeHtml, readBoundedBody } from "@/features/deploy-redeploy/server/r
 import { analysisPromptDigest, buildAnalysisPrompt } from "@/features/incident-analysis/lib/analysis-prompt";
 import { ANALYSIS_PREVIEW_TOKEN_MAX_LENGTH, issueAnalysisPreviewToken, verifyAnalysisPreviewToken } from "@/features/incident-analysis/lib/analysis-preview-token";
 import { createAnalysisRunnerClient } from "@/features/incident-analysis/lib/analysis-runner-client";
-import type { AnalysisAction } from "@/features/incident-analysis/lib/analysis-answer";
+import type { AnalysisAction, AnalysisAnswer } from "@/features/incident-analysis/lib/analysis-answer";
 import { createDeployFailureOutputClient, type DeployFailureOutputResult } from "@/features/incident-analysis/lib/deploy-failure-output-client";
 import {
-  createIncidentAnalysisService, type AnalysisRedisCommands, type IncidentAnalysisService,
+  createIncidentAnalysisService, type AnalysisEntry, type AnalysisRedisCommands, type IncidentAnalysisService,
 } from "@/features/incident-analysis/lib/incident-analysis-service";
 import {
   INCIDENT_ANALYSIS_TEXT, incidentAnalysisHref, parseIncidentAnalysisQuery, type AnalysisHistoryView, type AnalysisIncidentState, type AnalysisPreviewState,
   type IncidentAnalysisScreenOutcome,
 } from "@/features/incident-analysis/lib/incident-analysis-screen";
+import { fixAvailability, fixTargetOf } from "@/features/incident-fix/lib/fix-availability";
+import { incidentFixHref } from "@/features/incident-fix/lib/incident-fix-screen";
 import { isIncidentId } from "@/features/incidents/lib/incident-id";
 import { incidentHref } from "@/features/incidents/lib/incidents-query";
 import { lookupIncident, type IncidentLookup } from "@/features/incidents/lib/incidents-screen";
@@ -59,8 +61,8 @@ function analysisConfigured(config: ServerConfig): boolean {
   return isHttpBaseUrl(config.claudeRunnerUrl) && config.claudeRunnerCallSecret.length > 0 && config.logRedisUrl.length > 0;
 }
 
-/** ioredis 의 같은 이름 명령으로(어드민이 이미 쓰는 Redis — LOG_REDIS_URL). 닿지 못하면 명령이 거부된다(오래 기다리지 않는다). */
-function redisCommands(url: string): { redis: AnalysisRedisCommands; disconnect: () => void } {
+/** ioredis 의 같은 이름 명령으로(어드민이 이미 쓰는 Redis — LOG_REDIS_URL). 닿지 못하면 명령이 거부된다(오래 기다리지 않는다). 수정 제안도 쓴다. */
+export function redisCommands(url: string): { redis: AnalysisRedisCommands; disconnect: () => void } {
   const client = new Redis(url, { connectTimeout: 1_000, commandTimeout: 2_000, maxRetriesPerRequest: 1 });
   client.on("error", () => undefined);   // 연결 오류는 명령의 거부로 드러난다 — 처리하지 않은 이벤트로 프로세스를 흔들지 않는다
   return {
@@ -106,16 +108,25 @@ export function resetIncidentAnalysisService(): void {
   delete store[SERVICE_KEY];
 }
 
-/** 같은 발생(since)의 가장 최근 분석이 끝났으면(succeeded) 그 권하는 조치 — 문제 화면의 "Claude 가 권함"(명세 ⑫ §24 — 표시일 뿐).
+/** 같은 발생(since)의 가장 최근 분석이 끝났으면(succeeded) 그것 — 수정 제안의 입력.
  * 분석 설정이 없거나 · 저장소에 닿지 못하거나 · 가장 최근 것이 끝나지 않았거나(진행 중 · 실패 · 끊김 · 읽을 수 없음) · 옛 발생의 것이면 null — 그 앞의 분석은 보지 않는다. */
-export async function latestAnalysisAction(incidentId: string, since: string | null): Promise<AnalysisAction | null> {
+export async function latestSucceededAnalysis(incidentId: string, since: string | null): Promise<{ requestId: string; startedAt: string; answer: AnalysisAnswer } | null> {
   const service = analysisService(readServerConfig());
   if (service === null) return null;
   const history = await service.history(incidentId, since);
-  if (!history.ok) return null;
-  const [latest] = history.entries;
-  if (latest === undefined || latest.kind !== "attempt" || latest.status !== "succeeded" || latest.fromEarlierOpening) return null;
-  return latest.attempt.answer?.recommendedAction ?? null;
+  return history.ok ? succeededLatestOf(history.entries) : null;
+}
+
+function succeededLatestOf(entries: readonly AnalysisEntry[]): { requestId: string; startedAt: string; answer: AnalysisAnswer } | null {
+  const [latest] = entries;
+  if (latest === undefined || latest.kind !== "attempt" || latest.status !== "succeeded" || latest.fromEarlierOpening || latest.attempt.answer === null) return null;
+  const { requestId, startedAt, answer } = latest.attempt;
+  return { requestId, startedAt, answer };
+}
+
+/** 같은 규칙으로 고른 분석이 권하는 조치 — 문제 화면의 "Claude 가 권함"(명세 ⑫ §24 — 표시일 뿐). */
+export async function latestAnalysisAction(incidentId: string, since: string | null): Promise<AnalysisAction | null> {
+  return (await latestSucceededAnalysis(incidentId, since))?.answer.recommendedAction ?? null;
 }
 
 /** SIGTERM 때 — 이 프로세스에서 도는 분석의 수를 로그 한 줄로(`incident-analysis:shutdown running=<N>`). 서비스가 없으면 남기지 않는다.
@@ -177,6 +188,12 @@ async function historyFor(config: ServerConfig, incidentId: string, found: Incid
   return history.ok ? history : { ok: false, reason: "store_unavailable" };
 }
 
+/** "수정하기" 의 주소 — 수정 제안이 켜졌고 · 열린 문제의 종류와 서비스가 대상이고 · 가장 최근 분석이 성공했을 때만. */
+function fixHrefFor(config: ServerConfig, incidentId: string, found: IncidentLookup, history: AnalysisHistoryView): string | null {
+  if (!fixAvailability(config).propose || found.kind !== "open" || !history.ok) return null;
+  return fixTargetOf(found.incident).ok && succeededLatestOf(history.entries) !== null ? incidentFixHref(incidentId) : null;
+}
+
 /** 화면 — 세션이 없으면 /login(다른 서버를 부르지 않는다). 입력이 틀리면 invalid_input(호출 없음). */
 export async function loadIncidentAnalysisScreen(input: SearchParamsInput): Promise<IncidentAnalysisScreenOutcome> {
   return inRequestScope(async () => {
@@ -191,7 +208,7 @@ export async function loadIncidentAnalysisScreen(input: SearchParamsInput): Prom
     if (preview && found.kind === "open") {
       previewState = analysisConfigured(config) ? await previewFor(config, found, incidentId) : { kind: "unavailable", text: INCIDENT_ANALYSIS_TEXT.notConfigured };
     }
-    return { kind: "screen", data: { checkedAt: new Date().toISOString(), incidentId, incident: incidentState(found), history, preview: previewState } };
+    return { kind: "screen", data: { checkedAt: new Date().toISOString(), incidentId, incident: incidentState(found), history, preview: previewState, fixHref: fixHrefFor(config, incidentId, found, history) } };
   });
 }
 

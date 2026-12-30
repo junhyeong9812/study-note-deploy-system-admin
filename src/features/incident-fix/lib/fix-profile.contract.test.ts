@@ -40,15 +40,16 @@ const without = (path: string) => matchingEntries().filter((entry) => entry.path
 const changed = (path: string, change: Partial<Entry>) => matchingEntries().map((entry) => (entry.path === path ? { ...entry, ...change } : entry));
 
 describe("llm 의 해시 칸", () => {
-  it("두 파일의 칸이 있고 둘 다 아직 읽지 않음(빈 글)이다", () => {
-    expect(llmProfile().pinnedBlobs).toEqual({ [DOCKERFILE]: "", [RUN_TESTS]: "" });
+  it("두 파일의 칸이 있고 둘 다 사람이 읽은 판(테스트를 두 프로세스로 나눈 뒤)의 해시다", () => {
+    expect(llmProfile().pinnedBlobs).toEqual({ [DOCKERFILE]: "80676efdb6e0784ad79544aaff3b08ed5fc58c38", [RUN_TESTS]: "8ccb7b748ce5b370a9ad504c5040e00dd8ffa072" });
     expect(JSON.stringify(llmProfile())).not.toContain(UNSPLIT_DOCKERFILE_PREFIX);
   });
 
   it("빈 글인 동안에는 어떤 트리와도 맞지 않는다 — 해시가 빈 글인 항목과도", () => {
-    expect(pinnedFilesMatch(llmProfile(), matchingEntries())).toBe(false);
+    const unread = pinnedProfile({ [DOCKERFILE]: "", [RUN_TESTS]: "" });
+    expect(pinnedFilesMatch(unread, matchingEntries())).toBe(false);
     const emptyHashes = matchingEntries().map((entry) => ([DOCKERFILE, RUN_TESTS].includes(entry.path) ? { ...entry, sha: "" } : entry));
-    expect(pinnedFilesMatch(llmProfile(), emptyHashes)).toBe(false);
+    expect(pinnedFilesMatch(unread, emptyHashes)).toBe(false);
   });
 
   it.each([DOCKERFILE, RUN_TESTS])("%s 하나만 빈 글이어도 거짓", (path) => {
